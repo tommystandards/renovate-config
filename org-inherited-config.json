@@ -1,0 +1,7 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "The tommystandards default for every repository: no onboarding pull request, and a repository's own config is optional",
+  "onboarding": false,
+  "requireConfig": "optional",
+  "extends": ["github>tommystandards/renovate-config"]
+}
