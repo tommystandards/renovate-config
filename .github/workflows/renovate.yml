@@ -25,6 +25,9 @@ jobs:
     permissions:
       contents: read
       issues: write # an issue for each Renovate pull request that has been open more than a day
+      pull-requests: read # the organization's open pull requests
+      checks: read # the checks that hold one
+      statuses: read # and its commit statuses
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

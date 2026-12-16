@@ -338,7 +338,7 @@ assert "the issue says why" "$(grep -qF 'Rulesets hold (failure)' "$FIXTURES/wri
 
 new_case stuck_pull_issue_exists
 add_repository renovate-config 30
-add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\"}]"
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}]"
 add_repository stuck 30
 add_issues stuck "[$dashboard]"
 add_renovate_pull stuck 7 3 aaa111
@@ -347,7 +347,7 @@ assert "a stuck pull request that has an issue gets no second one" "$([ ! -f "$F
 
 new_case stuck_pull_resolved
 add_repository renovate-config 30
-add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\"}, {\"number\": 10, \"title\": \"Another issue\"}]"
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}, {\"number\": 10, \"title\": \"Another issue\"}]"
 ISSUE_REPOSITORY=tommystandards/renovate-config run_check
 assert "a check with no stuck pull request passes" "$status"
 assert "the issue of a pull request that is gone closes" "$([ "$(grep -c '^PATCH repos/tommystandards/renovate-config/issues/9 ' "$FIXTURES/writes")" -eq 1 ] && echo 0 || echo 1)"
@@ -377,7 +377,7 @@ assert "a run that gates a change leaves stuck pull requests to the daily run" "
 
 new_case stuck_pulls_unlistable
 add_repository renovate-config 30
-add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\"}]"
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}]"
 add_repository gone 30
 add_issues gone "[$dashboard]"
 rm -f "$FIXTURES/repos__tommystandards__gone__pulls"
@@ -440,6 +440,38 @@ echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos_
 echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchUpdateTypes": ["major"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
 run_check
 assert "a repository rule that switches major updates off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case stuck_issue_of_a_person
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\", \"user\": {\"login\": \"someone\"}}]"
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "an issue a person opened with a stuck title is left alone" "$([ ! -f "$FIXTURES/writes" ] && echo 0 || echo 1)"
+
+new_case stuck_pulls_one_unlistable
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}, {\"number\": 11, \"title\": \"Renovate pull request tommystandards/fine#3 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}]"
+add_repository gone 30
+add_issues gone "[$dashboard]"
+rm "$FIXTURES/repos__tommystandards__gone__pulls"
+add_repository fine 30
+add_issues fine "[$dashboard]"
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "an unlistable repository keeps its issue open" "$(grep -q 'issues/9 ' "$FIXTURES/writes" && echo 1 || echo 0)"
+assert "a repository that listed fine has its resolved issue closed" "$(grep -q '^PATCH repos/tommystandards/renovate-config/issues/11 ' "$FIXTURES/writes" && echo 0 || echo 1)"
+
+new_case preset_limits_updates
+jq '.packageRules += [{matchUpdateTypes: ["major"], prHourlyLimit: 1}]' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset rule that limits updates fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_dashboard_off_once
+add_repository optout 30
+add_issues optout "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__optout__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "dependencyDashboard": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__optout__contents__renovate.json"
+run_check
+assert "a turned-off dashboard is one problem, not also a switched-off update" "$(contains '1 problems' && echo 0 || echo 1)"
 
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"

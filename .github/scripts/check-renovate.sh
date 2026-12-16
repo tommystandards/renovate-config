@@ -14,7 +14,8 @@
 # them out, for a run that gates a change. They run by default.
 # Needs gh and jq, and GH_TOKEN with read access to the organization's repositories, and write access to issues in
 # ISSUE_REPOSITORY when that is set. A token that cannot read the app's installation skips that one check. A
-# repository the token cannot list is not checked.
+# repository the token cannot list is not checked, and one whose pull requests it cannot read fails the check and keeps
+# its stuck-pull-request issues open.
 set -euo pipefail
 
 organization=tommystandards
@@ -55,7 +56,7 @@ enables_automerge() {
 changes_merging() {
   jq -e '. as $top
     | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
-      + [.. | objects | select(.enabled == false) | "enabled"]
+      + [del(.. | .dependencyDashboard?) | .. | objects | select(.enabled == false) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
@@ -130,7 +131,7 @@ holding_checks() { # <repository> <head commit>
   local runs statuses line holding=''
   if ! runs=$(gh api --paginate "repos/${1}/commits/${2}/check-runs?per_page=100" \
     --jq '.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name) (\(.conclusion // .status))"' 2> /dev/null) \
-    || ! statuses=$(gh api "repos/${1}/commits/${2}/status" \
+    || ! statuses=$(gh api --paginate "repos/${1}/commits/${2}/status?per_page=100" \
       --jq '.statuses[] | select(.state != "success") | "\(.context) (\(.state))"' 2> /dev/null); then
     echo "its checks could not be read, so look at the pull request"
     return
@@ -141,11 +142,12 @@ holding_checks() { # <repository> <head commit>
   echo "${holding:-no check fails, so look at the merge state}"
 }
 
-# Open issues in ISSUE_REPOSITORY that this check opened for a stuck pull request, as number, tab and title per line.
+# Open issues in ISSUE_REPOSITORY that this check opened, as the workflow's token, for a stuck pull request, as number,
+# tab and title per line. A person's issue with the same title is left alone.
 stuck_issues() {
   local issues
   issues=$(gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
-    --jq '.[] | select(has("pull_request") | not) | "\(.number)\t\(.title)"') || return 1
+    --jq '.[] | select((has("pull_request") | not) and .user.login == "github-actions[bot]") | "\(.number)\t\(.title)"') || return 1
   grep -P "^[0-9]+\t${stuck_title_pattern}" <<< "$issues" || true
 }
 
@@ -165,12 +167,21 @@ report_stuck() { # <repository> <number> <URL> <head commit>
   fi
 }
 
-# Close the issues of pull requests that are no longer stuck.
+# True when the title names a repository whose pull requests could not be listed.
+unlisted() { # <issue title>
+  local repository
+  for repository in "${unlisted_repositories[@]}"; do
+    [[ $1 == "Renovate pull request ${repository}#"* ]] && return 0
+  done
+  return 1
+}
+
+# Close the issues of pull requests that are no longer stuck. A repository that could not be listed keeps its issues.
 close_resolved_issues() {
   local number title
   while IFS=$'\t' read -r number title; do
     [ -n "$number" ] || continue
-    if ! printf '%s\n' "${stuck_titles[@]}" | grep -qxF -- "$title"; then
+    if ! printf '%s\n' "${stuck_titles[@]}" | grep -qxF -- "$title" && ! unlisted "$title"; then
       if ! gh api -X PATCH "repos/${issue_repository}/issues/${number}" -f state=closed -f state_reason=completed --jq '.html_url' > /dev/null; then
         report "Could not close ${issue_repository}#${number}, the issue of a pull request that is gone"
       fi
@@ -185,7 +196,7 @@ check_pulls() { # <repository>
   local number url head pulls
   if ! pulls=$(stuck_pulls_in "$1"); then
     report "${1}'s open pull requests could not be listed, so its stuck ones are unknown. Check the token's access"
-    pulls_listed=false
+    unlisted_repositories+=("$1")
     return
   fi
   while IFS=$'\t' read -r number url head; do
@@ -237,7 +248,7 @@ jq -e --arg preset "$preset" '.extends == [$preset]' org-inherited-config.json >
   || report "org-inherited-config.json must extend only $preset"
 # The preset's own merge settings are fixed: Renovate merges by pull request, after the checks, through its own API.
 jq -e '. as $top | .platformAutomerge == false and .automergeType == "pr" and .automergeStrategy == "merge-commit"
-  and ([.. | objects | keys[] | select(IN("ignoreTests", "requiredStatusChecks", "automergeSchedule", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation"))] | length == 0)
+  and ([.. | objects | keys[] | select(IN("ignoreTests", "requiredStatusChecks", "automergeSchedule", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))] | length == 0)
   and ([.. | objects | select(. != $top) | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy"))] | length == 0)
   and ([.. | objects | select(. != $top) | select(has("extends"))] | length == 0)
   and (.extends == ["config:recommended", "helpers:pinGitHubActionDigests"])' \
@@ -257,7 +268,7 @@ count=0
 awaiting=0
 stuck_titles=()
 open_stuck_issues=''
-pulls_listed=true
+unlisted_repositories=()
 issues_listed=true
 if [ -n "$issue_repository" ] && [ "$check_coverage" = true ]; then
   if ! open_stuck_issues=$(stuck_issues); then
@@ -288,7 +299,7 @@ for row in "${repositories[@]}"; do
   done
 done
 
-if [ -n "$issue_repository" ] && [ "$check_coverage" = true ] && [ "$issues_listed" = true ] && [ "$pulls_listed" = true ]; then
+if [ -n "$issue_repository" ] && [ "$check_coverage" = true ] && [ "$issues_listed" = true ]; then
   close_resolved_issues
 fi
 
