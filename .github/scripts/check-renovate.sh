@@ -62,7 +62,7 @@ enables_automerge() {
 # and so do settings that skip a dependency, such as `ignoreDeps`.
 changes_merging() {
   jq -e 'def named: ((.matchPackageNames // []) + (.matchDepNames // []) + (.matchManagers // [])) as $names
-      | ($names | length) > 0 and ($names | all(test("^[!/]|^\\*+$") | not))
+      | ($names | length) > 0 and ($names | all(test("^/|[*?!{}\\[\\]]") | not))
         and (has("matchPackagePatterns") | not) and (has("matchUpdateTypes") | not);
     . as $top
     | del(.. | .dependencyDashboard?) as $clean

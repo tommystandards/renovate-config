@@ -513,6 +513,14 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "enabledManagers": 
 run_check
 assert "a repository that lists no enabled managers fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
+new_case repository_off_by_glob
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["*/*"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule that switches off a glob of packages fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
 new_case repository_disables_a_manager
 add_repository pinned 30
 add_issues pinned "[$dashboard]"
