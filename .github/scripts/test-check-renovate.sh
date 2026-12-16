@@ -449,6 +449,14 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "enabled": false}' 
 run_check
 assert "a repository config that switches everything off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
+new_case repository_disables_a_manager_by_key
+add_repository pinned 30
+add_issues pinned "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__pinned__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "pyenv": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__pinned__contents__renovate.json"
+run_check
+assert "a repository that disables one manager by its key passes" "$status"
+
 new_case repository_disables_a_manager
 add_repository pinned 30
 add_issues pinned "[$dashboard]"
