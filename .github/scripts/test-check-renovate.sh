@@ -457,6 +457,30 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "pyenv": {"enabled"
 run_check
 assert "a repository that disables one manager by its key passes" "$status"
 
+new_case repository_switches_off_majors_block
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "major": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository that switches off every major update by its block fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_switches_off_lock_files
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "lockFileMaintenance": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository that switches off lock file maintenance fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_match_all_off
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["**"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule that switches off every package fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
 new_case repository_disables_a_manager
 add_repository pinned 30
 add_issues pinned "[$dashboard]"

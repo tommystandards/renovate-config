@@ -62,7 +62,11 @@ enables_automerge() {
 changes_merging() {
   jq -e '. as $top
     | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
-      + [del(.. | .dependencyDashboard?) | . as $clean | ($clean, ($clean.packageRules // [])[]) | objects | select(.enabled == false and (. == $clean or has("matchUpdateTypes") or ((keys - ["description", "enabled"]) | length == 0))) | "enabled"]
+      + [del(.. | .dependencyDashboard?) | . as $clean | ($clean, ($clean.packageRules // [])[]) | objects
+        | select(.enabled == false and (. == $clean or has("matchUpdateTypes") or ((keys - ["description", "enabled"]) | length == 0)
+          or ((.matchPackageNames // []) | any(IN("*", "**", "/.*/"))))) | "enabled"]
+      + [del(.. | .dependencyDashboard?) | . as $clean | ($clean, ($clean.packageRules // [])[]) | objects
+        | (.major, .minor, .patch, .digest, .pin, .pinDigest, .lockFileMaintenance) | objects | select(.enabled == false) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
