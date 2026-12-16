@@ -13,8 +13,8 @@
 # The last three depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
 # them out, for a run that gates a change. They run by default.
 # Needs gh and jq, and GH_TOKEN with read access to the organization's repositories, and write access to issues in
-# ISSUE_REPOSITORY when that is set. A token that cannot read
-# the app's installation skips that one check. A repository the token cannot list is not checked.
+# ISSUE_REPOSITORY when that is set. A token that cannot read the app's installation skips that one check. A
+# repository the token cannot list is not checked.
 set -euo pipefail
 
 organization=tommystandards
@@ -50,10 +50,12 @@ enables_automerge() {
 }
 
 # True when a config other than the preset sets anything else that changes whether or how an update merges: a
-# merge setting anywhere, or an `extends` below the top level, whose preset this check does not inspect.
+# merge or hold setting anywhere, a rule that switches updates off, or an `extends` below the top level, whose preset
+# this check does not inspect.
 changes_merging() {
   jq -e '. as $top
-    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation"))]
+    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
+      + [.. | objects | select(.enabled == false) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
@@ -85,7 +87,7 @@ check_config() { # <source> <config JSON>
     report "$source enables or configures automerge, which the preset already does for every update"
   fi
   if changes_merging <<< "$config"; then
-    report "$source sets a merge option, a release delay option or a nested preset, which could change when an update merges"
+    report "$source sets a merge option, a hold, a release delay option or a nested preset, or switches updates off, which could change when an update merges"
   fi
   if disables_dashboard <<< "$config"; then
     report "$source turns off the ${dashboard_title}, which is how this check sees that Renovate covers the repository"
@@ -147,7 +149,7 @@ stuck_issues() {
   grep -P "^[0-9]+\t${stuck_title_pattern}" <<< "$issues" || true
 }
 
-# Report a stuck pull request, and open an issue for it when there is none. A pull request never gets a second issue.
+# Report a stuck pull request, and open an issue for it when there is none. A pull request has at most one open issue.
 report_stuck() { # <repository> <number> <URL> <head commit>
   local title why
   title="Renovate pull request ${1}#${2} is stuck"
@@ -155,9 +157,11 @@ report_stuck() { # <repository> <number> <URL> <head commit>
   report "${3} has been open more than ${stuck_after_days} day, so it is not merging itself: ${why}"
   stuck_titles+=("$title")
   if [ -n "$issue_repository" ] && [ "$issues_listed" = true ] && ! grep -qxF -- "$title" <<< "$open_stuck_titles"; then
-    gh api -X POST "repos/${issue_repository}/issues" -f title="$title" \
+    if ! gh api -X POST "repos/${issue_repository}/issues" -f title="$title" \
       -f body="${3} was opened by Renovate more than ${stuck_after_days} day ago and has not merged. Holding it: ${why}. Fix the cause, or the pull request, and Renovate merges it once its checks pass. This issue closes itself, from the daily check, once the pull request is closed or merged." \
-      --jq '.html_url' > /dev/null
+      --jq '.html_url' > /dev/null; then
+      report "Could not open an issue in ${issue_repository} for ${3}. Check that its issues are on and the token can write them"
+    fi
   fi
 }
 
@@ -167,7 +171,9 @@ close_resolved_issues() {
   while IFS=$'\t' read -r number title; do
     [ -n "$number" ] || continue
     if ! printf '%s\n' "${stuck_titles[@]}" | grep -qxF -- "$title"; then
-      gh api -X PATCH "repos/${issue_repository}/issues/${number}" -f state=closed -f state_reason=completed --jq '.html_url' > /dev/null
+      if ! gh api -X PATCH "repos/${issue_repository}/issues/${number}" -f state=closed -f state_reason=completed --jq '.html_url' > /dev/null; then
+        report "Could not close ${issue_repository}#${number}, the issue of a pull request that is gone"
+      fi
     fi
   done <<< "$open_stuck_issues"
 }

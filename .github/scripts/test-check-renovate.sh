@@ -32,6 +32,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$method" != GET ]; then
   echo "$method $endpoint$fields" >> "$FIXTURES/writes"
+  [ -z "${FAIL_WRITES:-}" ] || { echo "gh: Forbidden (HTTP 403)" >&2; exit 1; }
   echo "https://github.com/written"
   exit 0
 fi
@@ -418,6 +419,27 @@ jq '.automerge = false' "$case_dir/org-inherited-config.json" > "$case_dir/org.t
 mv "$case_dir/org.tmp" "$case_dir/org-inherited-config.json"
 run_check
 assert "an org default config that turns automerge off fails" "$([ "$status" -ne 0 ] && contains 'turns automerge off' && echo 0 || echo 1)"
+
+new_case issue_write_fails
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard]"
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_repository later 30
+add_issues later '[]'
+add_renovate_pull stuck 7 3 aaa111
+add_check_runs stuck aaa111 '[]'
+add_statuses stuck aaa111 '[]'
+FAIL_WRITES=1 ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a failed issue write is reported and the check goes on" "$(contains 'Could not open an issue in tommystandards/renovate-config' && contains 'tommystandards/later has no open Dependency Dashboard' && contains 'checked 3 repositories' && echo 0 || echo 1)"
+
+new_case repository_switches_off
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchUpdateTypes": ["major"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule that switches major updates off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"
