@@ -473,6 +473,12 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "dependencyDashboar
 run_check
 assert "a turned-off dashboard is one problem, not also a switched-off update" "$(contains '1 problems' && echo 0 || echo 1)"
 
+new_case preset_widens_the_off_rule
+jq '(.packageRules[] | select(.enabled == false)) |= del(.matchPackageNames)' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset whose switched-off rule is widened to every package in plugin-template fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"

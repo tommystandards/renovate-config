@@ -12,6 +12,8 @@
 #     once the pull request is gone.
 # The last three depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
 # them out, for a run that gates a change. They run by default.
+# ISSUE_REPOSITORY is for the workflow's own token: the check finds its issues by that token's author, so a run by hand
+# leaves it unset.
 # Needs gh and jq, and GH_TOKEN with read access to the organization's repositories, and write access to issues in
 # ISSUE_REPOSITORY when that is set. A token that cannot read the app's installation skips that one check. A
 # repository the token cannot list is not checked, and one whose pull requests it cannot read fails the check and keeps
@@ -30,7 +32,9 @@ installations_url="https://github.com/organizations/${organization}/settings/ins
 grace_days=2
 check_coverage=${CHECK_COVERAGE:-true}
 issue_repository=${ISSUE_REPOSITORY:-}
-# A Renovate pull request merges itself once its checks pass, which takes hours at most.
+# The owner's rule: no Renovate pull request stays open a day without an issue saying why. A healthy one merges in
+# the night window after its checks pass, so one that passes the day because a sibling's merge made it rebase and
+# test again gets an issue that closes itself once it merges.
 stuck_after_days=1
 stuck_title_pattern='Renovate pull request .+#[0-9]+ is stuck$'
 problems=0
@@ -228,7 +232,11 @@ jq -e '.lockFileMaintenance.enabled == true and .lockFileMaintenance.automerge =
 disables_automerge < default.json && report "default.json must not turn automerge off inside a rule"
 # A rule that switches updates off holds them as surely as one that stops their merge. Only plugin-template's own pins are off.
 jq -e '[.. | objects | select(.enabled == false)] as $off
-  | ($off | length) == 1 and ($off[0].matchRepositories == ["tommystandards/plugin-template"])' default.json > /dev/null \
+  | ($off | length) == 1 and ($off[0] | del(.description)) == {
+      matchRepositories: ["tommystandards/plugin-template"],
+      matchPackageNames: ["https://github.com/tommystandards/plugin-template.git"],
+      enabled: false
+    }' default.json > /dev/null \
   || report "default.json must not switch updates off, except plugin-template's own pins"
 # A release from outside the tommystandards organization waits, and a tommystandards pin does not. The one delay rule has exactly these
 # keys, so no matcher narrows it, and nothing else in the file skips or loosens the wait.
