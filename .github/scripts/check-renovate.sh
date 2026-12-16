@@ -62,6 +62,7 @@ enables_automerge() {
 changes_merging() {
   jq -e '. as $top
     | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
+      + [del(.. | .dependencyDashboard?) | . as $clean | .. | objects | select(.enabled == false and (. == $clean or has("matchUpdateTypes") or ((keys - ["description", "enabled"]) | length == 0))) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
