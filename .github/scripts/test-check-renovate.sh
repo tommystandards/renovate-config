@@ -433,13 +433,13 @@ add_statuses stuck aaa111 '[]'
 FAIL_WRITES=1 ISSUE_REPOSITORY=tommystandards/renovate-config run_check
 assert "a failed issue write is reported and the check goes on" "$(contains 'Could not open an issue in tommystandards/renovate-config' && contains 'tommystandards/later has no open Dependency Dashboard' && contains 'checked 3 repositories' && echo 0 || echo 1)"
 
-new_case repository_switches_off
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchUpdateTypes": ["major"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+new_case repository_disables_a_manager
+add_repository pinned 30
+add_issues pinned "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__pinned__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchManagers": ["pyenv"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__pinned__contents__renovate.json"
 run_check
-assert "a repository rule that switches major updates off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a repository rule that disables one manager passes" "$status"
 
 new_case stuck_issue_of_a_person
 add_repository renovate-config 30

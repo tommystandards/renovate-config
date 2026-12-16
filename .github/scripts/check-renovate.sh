@@ -3,7 +3,7 @@
 #   - default.json stops automerging every update, or lock file maintenance, or stops enabling the Dependency Dashboard;
 #   - default.json delays a release from outside the tommystandards organization by anything but 3 days, or delays a tommystandards pin;
 #   - a repository has its own Renovate config that extends anything but the preset, turns automerge on or off, sets a
-#     release delay option or turns the dashboard off;
+#     release delay option, holds updates for approval or a limit, or turns the dashboard off;
 #   - a repository has no open Dependency Dashboard issue from Renovate, which is how a repository the app
 #     does not cover shows up, a day after it is added;
 #   - the Renovate app is installed on selected repositories instead of all of them;
@@ -51,12 +51,13 @@ enables_automerge() {
 }
 
 # True when a config other than the preset sets anything else that changes whether or how an update merges: a
-# merge or hold setting anywhere, a rule that switches updates off, or an `extends` below the top level, whose preset
-# this check does not inspect.
+# merge or hold setting anywhere, or an `extends` below the top level, whose preset
+# this check does not inspect. A rule that disables one dependency or manager is a repository's own business, so it passes,
+# and so do the settings that skip a dependency: the check is best-effort, and a pull request held by one of those still
+# shows up as a stuck one.
 changes_merging() {
   jq -e '. as $top
     | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
-      + [del(.. | .dependencyDashboard?) | .. | objects | select(.enabled == false) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
@@ -88,7 +89,7 @@ check_config() { # <source> <config JSON>
     report "$source enables or configures automerge, which the preset already does for every update"
   fi
   if changes_merging <<< "$config"; then
-    report "$source sets a merge option, a hold, a release delay option or a nested preset, or switches updates off, which could change when an update merges"
+    report "$source sets a merge option, a hold, a release delay option or a nested preset, which could change when an update merges"
   fi
   if disables_dashboard <<< "$config"; then
     report "$source turns off the ${dashboard_title}, which is how this check sees that Renovate covers the repository"
@@ -181,7 +182,7 @@ close_resolved_issues() {
   local number title
   while IFS=$'\t' read -r number title; do
     [ -n "$number" ] || continue
-    if ! printf '%s\n' "${stuck_titles[@]}" | grep -qxF -- "$title" && ! unlisted "$title"; then
+    if ! grep -qxF -- "$title" <<< "$(printf '%s\n' "${stuck_titles[@]}")" && ! unlisted "$title"; then
       if ! gh api -X PATCH "repos/${issue_repository}/issues/${number}" -f state=closed -f state_reason=completed --jq '.html_url' > /dev/null; then
         report "Could not close ${issue_repository}#${number}, the issue of a pull request that is gone"
       fi

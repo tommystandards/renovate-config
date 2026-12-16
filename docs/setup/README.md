@@ -52,7 +52,7 @@ repository, when:
 - a Renovate pull request has been open more than a day. The check opens an issue in this repository for it, titled
   "Renovate pull request OWNER/REPO#N is stuck", naming the checks that hold it, and closes the issue once the pull
   request is closed or merged. The scheduled and manual runs need `issues: write`, which the workflow grants;
-- a repository's own Renovate config extends anything but `github>tommystandards/renovate-config`, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval (`dependencyDashboardApproval`, `prCreation`) or a limit (`prConcurrentLimit`, `prHourlyLimit`), or switches updates off with `enabled: false`.
+- a repository's own Renovate config extends anything but `github>tommystandards/renovate-config`, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval (`dependencyDashboardApproval`, `prCreation`) or a limit (`prConcurrentLimit`, `prHourlyLimit`).
 
 A repository gets two days after it is created before it must have a dashboard, because Renovate needs a run or
 two to open it. Archived repositories and forks are left out, because Renovate does not process them. The workflow
