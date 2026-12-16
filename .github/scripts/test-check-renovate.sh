@@ -481,6 +481,38 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"
 run_check
 assert "a repository rule that switches off every package fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
+new_case repository_off_by_pattern
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackagePatterns": [".*"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule that switches off every package by a pattern fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_off_by_negation
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["!left-pad"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule that switches off every package but one fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_off_nested
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "cargo": {"packageRules": [{"matchPackageNames": ["**"], "enabled": false}]}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository rule nested under a manager that switches off every package fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case repository_enabled_managers
+add_repository eager 30
+add_issues eager "[$dashboard]"
+echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
+echo '{"extends": ["github>tommystandards/renovate-config"], "enabledManagers": []}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
+run_check
+assert "a repository that lists no enabled managers fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
 new_case repository_disables_a_manager
 add_repository pinned 30
 add_issues pinned "[$dashboard]"

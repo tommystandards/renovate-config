@@ -54,20 +54,22 @@ enables_automerge() {
   )] | length > 0' > /dev/null
 }
 
-# True when a config other than the preset sets anything else that changes whether or how an update merges: a
-# merge or hold setting anywhere, switching off an update type (a `matchUpdateTypes` rule or a `major`, `minor`, `patch`,
-# `digest`, `pin`, `pinDigest` or `lockFileMaintenance` block), every package or everything, or an `extends` below the
-# top level, whose preset this check does not inspect. A rule that disables only the dependencies or managers it names is
-# a repository's own business, so it passes, and so do the settings that skip a dependency: the check is best-effort, and a pull request held by one of those still
-# shows up as a stuck one.
+# True when a config other than the preset sets anything else that changes whether or how an update merges: a merge
+# or hold setting anywhere, such as `enabledManagers`; switching updates off by update type (a `matchUpdateTypes` rule
+# or a `major`, `minor`, `patch`, `digest`, `pin`, `pinDigest` or `lockFileMaintenance` block), for everything, or by
+# any matcher but plain package names, dependency names or managers; or an `extends` below the top level, whose
+# preset this check does not inspect. A rule that disables only the packages, dependencies or managers it names passes,
+# and so do settings that skip a dependency, such as `ignoreDeps`.
 changes_merging() {
-  jq -e '. as $top
-    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
-      + [del(.. | .dependencyDashboard?) | . as $clean | ($clean, ($clean.packageRules // [])[]) | objects
-        | select(.enabled == false and (. == $clean or has("matchUpdateTypes") or ((keys - ["description", "enabled"]) | length == 0)
-          or ((.matchPackageNames // []) | any(IN("*", "**", "/.*/"))))) | "enabled"]
-      + [del(.. | .dependencyDashboard?) | . as $clean | ($clean, ($clean.packageRules // [])[]) | objects
-        | (.major, .minor, .patch, .digest, .pin, .pinDigest, .lockFileMaintenance) | objects | select(.enabled == false) | "enabled"]
+  jq -e 'def named: ((.matchPackageNames // []) + (.matchDepNames // []) + (.matchManagers // [])) as $names
+      | ($names | length) > 0 and ($names | all(test("^[!/]|^\\*+$") | not))
+        and (has("matchPackagePatterns") | not) and (has("matchUpdateTypes") | not);
+    . as $top
+    | del(.. | .dependencyDashboard?) as $clean
+    | [$clean | .. | .packageRules? | arrays | .[] | objects] as $rules
+    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit", "enabledManagers"))]
+      + [($clean | select(.enabled == false)), ($rules[] | select(.enabled == false and (named | not))) | "enabled"]
+      + [$clean, $rules[] | (.major, .minor, .patch, .digest, .pin, .pinDigest, .lockFileMaintenance) | objects | select(.enabled == false) | "enabled"]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
