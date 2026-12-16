@@ -487,6 +487,22 @@ mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
 assert "a preset whose switched-off rule is widened to every package in plugin-template fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
+new_case close_fails_with_two_stuck
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}, {\"number\": 12, \"title\": \"Renovate pull request tommystandards/two#2 is stuck\", \"user\": {\"login\": \"github-actions[bot]\"}}]"
+add_repository two 30
+add_issues two "[$dashboard]"
+add_renovate_pull two 1 3 aaa111
+add_renovate_pull two 2 3 bbb222
+add_check_runs two aaa111 '[]'
+add_statuses two aaa111 '[]'
+add_check_runs two bbb222 '[]'
+add_statuses two bbb222 '[]'
+FAIL_WRITES=1 ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a failed close is reported" "$(contains 'Could not close tommystandards/renovate-config#9' && echo 0 || echo 1)"
+assert "an issue that already exists for one of two stuck pull requests is not reopened" "$(grep -q 'title=Renovate pull request tommystandards/two#2' "$FIXTURES/writes" && echo 1 || echo 0)"
+assert "the other stuck pull request still gets its issue" "$(grep -q 'title=Renovate pull request tommystandards/two#1 is stuck' "$FIXTURES/writes" && echo 0 || echo 1)"
+
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"

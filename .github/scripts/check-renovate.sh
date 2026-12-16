@@ -36,7 +36,7 @@ issue_repository=${ISSUE_REPOSITORY:-}
 # the night window after its checks pass, so one that passes the day because a sibling's merge made it rebase and
 # test again gets an issue that closes itself once it merges.
 stuck_after_days=1
-stuck_title_pattern='Renovate pull request .+#[0-9]+ is stuck$'
+stuck_title_pattern='^Renovate pull request .+#[0-9]+ is stuck$'
 problems=0
 
 report() {
@@ -149,10 +149,8 @@ holding_checks() { # <repository> <head commit>
 # Open issues in ISSUE_REPOSITORY that this check opened, as the workflow's token, for a stuck pull request, as number,
 # tab and title per line. A person's issue with the same title is left alone.
 stuck_issues() {
-  local issues
-  issues=$(gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
-    --jq '.[] | select((has("pull_request") | not) and .user.login == "github-actions[bot]") | "\(.number)\t\(.title)"') || return 1
-  grep -P "^[0-9]+\t${stuck_title_pattern}" <<< "$issues" || true
+  gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
+    --jq ".[] | select((has(\"pull_request\") | not) and .user.login == \"github-actions[bot]\" and (.title | test(\"${stuck_title_pattern}\"))) | \"\(.number)\t\(.title)\""
 }
 
 # Report a stuck pull request, and open an issue for it when there is none. A pull request has at most one open issue.
