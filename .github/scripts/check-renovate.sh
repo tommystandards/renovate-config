@@ -3,7 +3,7 @@
 #   - default.json stops automerging every update, or lock file maintenance, or stops enabling the Dependency Dashboard;
 #   - default.json delays a release from outside the tommystandards organization by anything but 3 days, or delays a tommystandards pin;
 #   - a repository has its own Renovate config that extends anything but the preset, turns automerge on or off, sets a
-#     release delay option, holds updates for approval or a limit, switches off an update type or every package, or turns the dashboard off;
+#     release delay option, holds updates for approval or a limit, or turns the dashboard off;
 #   - a repository has no open Dependency Dashboard issue from Renovate, which is how a repository the app
 #     does not cover shows up, a day after it is added;
 #   - the Renovate app is installed on selected repositories instead of all of them;
@@ -55,21 +55,12 @@ enables_automerge() {
 }
 
 # True when a config other than the preset sets anything else that changes whether or how an update merges: a merge
-# or hold setting anywhere, such as `enabledManagers`; switching updates off by update type (a `matchUpdateTypes` rule
-# or a `major`, `minor`, `patch`, `digest`, `pin`, `pinDigest` or `lockFileMaintenance` block), for everything, or by
-# any matcher but plain package names, dependency names or managers; or an `extends` below the top level, whose
-# preset this check does not inspect. A rule that disables only the packages, dependencies or managers it names passes,
-# and so do settings that skip a dependency, such as `ignoreDeps`.
+# or hold setting anywhere, or an `extends` below the top level, whose preset this check does not inspect. What a
+# repository disables, by rule or by manager, is its own business, so it passes: no pull request opens for it, so
+# nothing is left stuck.
 changes_merging() {
-  jq -e 'def named: ((.matchPackageNames // []) + (.matchDepNames // []) + (.matchManagers // [])) as $names
-      | ($names | length) > 0 and ($names | all(test("^/|[*?!{}\\[\\]]") | not))
-        and (has("matchPackagePatterns") | not) and (has("matchUpdateTypes") | not);
-    . as $top
-    | del(.. | .dependencyDashboard?) as $clean
-    | [$clean | .. | .packageRules? | arrays | .[] | objects] as $rules
-    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit", "enabledManagers"))]
-      + [($clean | select(.enabled == false)), ($rules[] | select(.enabled == false and (named | not))) | "enabled"]
-      + [$clean, $rules[] | (.major, .minor, .patch, .digest, .pin, .pinDigest, .lockFileMaintenance) | objects | select(.enabled == false) | "enabled"]
+  jq -e '. as $top
+    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }

@@ -433,22 +433,6 @@ add_statuses stuck aaa111 '[]'
 FAIL_WRITES=1 ISSUE_REPOSITORY=tommystandards/renovate-config run_check
 assert "a failed issue write is reported and the check goes on" "$(contains 'Could not open an issue in tommystandards/renovate-config' && contains 'tommystandards/later has no open Dependency Dashboard' && contains 'checked 3 repositories' && echo 0 || echo 1)"
 
-new_case repository_switches_off_majors
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchUpdateTypes": ["major"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule that switches off a whole update type fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_switches_off_everything
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "enabled": false}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository config that switches everything off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
 new_case repository_disables_a_manager_by_key
 add_repository pinned 30
 add_issues pinned "[$dashboard]"
@@ -456,70 +440,6 @@ echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos_
 echo '{"extends": ["github>tommystandards/renovate-config"], "pyenv": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__pinned__contents__renovate.json"
 run_check
 assert "a repository that disables one manager by its key passes" "$status"
-
-new_case repository_switches_off_majors_block
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "major": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository that switches off every major update by its block fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_switches_off_lock_files
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "lockFileMaintenance": {"enabled": false}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository that switches off lock file maintenance fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_match_all_off
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["**"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule that switches off every package fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_off_by_pattern
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackagePatterns": [".*"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule that switches off every package by a pattern fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_off_by_negation
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["!left-pad"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule that switches off every package but one fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_off_nested
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "cargo": {"packageRules": [{"matchPackageNames": ["**"], "enabled": false}]}}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule nested under a manager that switches off every package fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_enabled_managers
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "enabledManagers": []}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository that lists no enabled managers fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case repository_off_by_glob
-add_repository eager 30
-add_issues eager "[$dashboard]"
-echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__eager__git__trees__HEAD"
-echo '{"extends": ["github>tommystandards/renovate-config"], "packageRules": [{"matchPackageNames": ["*/*"], "enabled": false}]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
-run_check
-assert "a repository rule that switches off a glob of packages fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 new_case repository_disables_a_manager
 add_repository pinned 30
