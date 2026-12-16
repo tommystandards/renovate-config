@@ -71,6 +71,7 @@ add_repository() { # <name> <days since created> [archived] [fork] [has_issues]
     '. + [{full_name: ("tommystandards/" + $name), created_at: $created, archived: $archived, fork: $fork, has_issues: $issues}]' \
     "$FIXTURES/orgs__tommystandards__repos" > "$FIXTURES/repos.tmp"
   mv "$FIXTURES/repos.tmp" "$FIXTURES/orgs__tommystandards__repos"
+  echo '[]' > "$FIXTURES/repos__tommystandards__$1__pulls"
 }
 
 add_issues() { # <name> <issues JSON array>
@@ -80,7 +81,6 @@ add_issues() { # <name> <issues JSON array>
 # A pull request Renovate opened <days ago> days ago, with the head commit <sha>.
 add_renovate_pull() { # <repository> <number> <days ago> <sha>
   local file="$FIXTURES/repos__tommystandards__$1__pulls"
-  [ -f "$file" ] || echo '[]' > "$file"
   jq --argjson number "$2" --arg created "$(timestamp "$3")" --arg sha "$4" --arg repository "$1" \
     '. + [{number: $number, html_url: ("https://github.com/tommystandards/" + $repository + "/pull/" + ($number | tostring)), user: {login: "renovate[bot]"}, created_at: $created, head: {sha: $sha}}]' \
     "$file" > "$file.tmp"
@@ -373,6 +373,51 @@ add_repository stuck 30
 add_renovate_pull stuck 7 3 aaa111
 CHECK_COVERAGE=false run_check
 assert "a run that gates a change leaves stuck pull requests to the daily run" "$status"
+
+new_case stuck_pulls_unlistable
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/gone#7 is stuck\"}]"
+add_repository gone 30
+add_issues gone "[$dashboard]"
+rm -f "$FIXTURES/repos__tommystandards__gone__pulls"
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a repository whose pull requests can't be listed fails the check" "$([ "$status" -ne 0 ] && contains "tommystandards/gone's open pull requests could not be listed" && echo 0 || echo 1)"
+assert "no issue closes while a listing failed" "$([ ! -f "$FIXTURES/writes" ] && echo 0 || echo 1)"
+
+new_case stuck_issues_unlistable
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_renovate_pull stuck 7 3 aaa111
+add_check_runs stuck aaa111 '[]'
+add_statuses stuck aaa111 '[]'
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "an issue repository that can't be listed fails the check" "$([ "$status" -ne 0 ] && contains "could not be listed, so no issue is opened or closed" && echo 0 || echo 1)"
+assert "no issue opens while the issues are unknown" "$([ ! -f "$FIXTURES/writes" ] && echo 0 || echo 1)"
+
+new_case stuck_checks_unreadable
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_renovate_pull stuck 7 3 aaa111
+run_check
+assert "a stuck pull request whose checks can't be read says so" "$(contains 'its checks could not be read' && echo 0 || echo 1)"
+
+new_case preset_hold_for_approval
+jq '.packageRules += [{matchUpdateTypes: ["major"], dependencyDashboardApproval: true}]' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset rule that holds updates for approval fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case preset_switches_off
+jq '.packageRules += [{matchUpdateTypes: ["major"], enabled: false}]' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset rule that switches major updates off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case org_config_turns_off
+jq '.automerge = false' "$case_dir/org-inherited-config.json" > "$case_dir/org.tmp"
+mv "$case_dir/org.tmp" "$case_dir/org-inherited-config.json"
+run_check
+assert "an org default config that turns automerge off fails" "$([ "$status" -ne 0 ] && contains 'turns automerge off' && echo 0 || echo 1)"
 
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"

@@ -27,7 +27,7 @@ flowchart TB
 | 3 | The app reads `org-inherited-config.json` from this repository at the start of each run. |
 | 4 | For each repository it opens one pull request per group, then merges it itself once the checks pass, whatever the update type. |
 | 5 | For a `tommystandards` pin, in a marketplace file, a workflow or an `action.yml`, it looks up the head of the pinned repository's default branch. |
-| 6 | A daily workflow, which a pull request here runs without the two organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a Renovate pull request has been open more than a day, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off or sets a release delay option. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
+| 6 | A daily workflow, which a pull request here runs without the organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a Renovate pull request has been open more than a day, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off or sets a release delay option. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
 
 ## What the preset does
 

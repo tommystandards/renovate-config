@@ -53,7 +53,7 @@ enables_automerge() {
 # merge setting anywhere, or an `extends` below the top level, whose preset this check does not inspect.
 changes_merging() {
   jq -e '. as $top
-    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays"))]
+    | [.. | objects | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "automergeSchedule", "ignoreTests", "requiredStatusChecks", "minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation"))]
       + [.. | objects | select(has("extends") and (. != $top)) | "extends"]
     | length > 0' > /dev/null
 }
@@ -125,20 +125,26 @@ stuck_pulls_in() { # <repository>
 
 # What holds a pull request: the checks and statuses on its head that have failed, or have not finished.
 holding_checks() { # <repository> <head commit>
-  local runs statuses
-  runs=$(gh api "repos/${1}/commits/${2}/check-runs?per_page=100" \
-    --jq '.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name) (\(.conclusion // .status))"' 2> /dev/null || true)
-  statuses=$(gh api "repos/${1}/commits/${2}/status" \
-    --jq '.statuses[] | select(.state != "success") | "\(.context) (\(.state))"' 2> /dev/null || true)
-  local holding
-  holding=$(printf '%s\n%s\n' "$runs" "$statuses" | grep -v '^$' | paste -sd ',' - | sed 's/,/, /g' || true)
+  local runs statuses line holding=''
+  if ! runs=$(gh api --paginate "repos/${1}/commits/${2}/check-runs?per_page=100" \
+    --jq '.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name) (\(.conclusion // .status))"' 2> /dev/null) \
+    || ! statuses=$(gh api "repos/${1}/commits/${2}/status" \
+      --jq '.statuses[] | select(.state != "success") | "\(.context) (\(.state))"' 2> /dev/null); then
+    echo "its checks could not be read, so look at the pull request"
+    return
+  fi
+  while IFS= read -r line; do
+    [ -z "$line" ] || holding="${holding:+$holding, }${line}"
+  done <<< "${runs}"$'\n'"${statuses}"
   echo "${holding:-no check fails, so look at the merge state}"
 }
 
-# Open issues in ISSUE_REPOSITORY that this check opened for a stuck pull request, one title per line.
+# Open issues in ISSUE_REPOSITORY that this check opened for a stuck pull request, as number, tab and title per line.
 stuck_issues() {
-  gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
-    --jq '.[] | select(has("pull_request") | not) | "\(.number)\t\(.title)"' | grep -P "^[0-9]+\t${stuck_title_pattern}" || true
+  local issues
+  issues=$(gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
+    --jq '.[] | select(has("pull_request") | not) | "\(.number)\t\(.title)"') || return 1
+  grep -P "^[0-9]+\t${stuck_title_pattern}" <<< "$issues" || true
 }
 
 # Report a stuck pull request, and open an issue for it when there is none. A pull request never gets a second issue.
@@ -148,7 +154,7 @@ report_stuck() { # <repository> <number> <URL> <head commit>
   why=$(holding_checks "$1" "$4")
   report "${3} has been open more than ${stuck_after_days} day, so it is not merging itself: ${why}"
   stuck_titles+=("$title")
-  if [ -n "$issue_repository" ] && ! grep -qxF -- "$title" <<< "$open_stuck_titles"; then
+  if [ -n "$issue_repository" ] && [ "$issues_listed" = true ] && ! grep -qxF -- "$title" <<< "$open_stuck_titles"; then
     gh api -X POST "repos/${issue_repository}/issues" -f title="$title" \
       -f body="${3} was opened by Renovate more than ${stuck_after_days} day ago and has not merged. Holding it: ${why}. Fix the cause, or the pull request, and Renovate merges it once its checks pass. This issue closes itself, from the daily check, once the pull request is closed or merged." \
       --jq '.html_url' > /dev/null
@@ -166,13 +172,20 @@ close_resolved_issues() {
   done <<< "$open_stuck_issues"
 }
 
+# A repository whose pull requests can't be listed fails the check and keeps every issue open, because a pull request
+# that was not seen is not one that is gone.
 check_pulls() { # <repository>
   [ "$check_coverage" = true ] || return 0
-  local number url head
+  local number url head pulls
+  if ! pulls=$(stuck_pulls_in "$1"); then
+    report "${1}'s open pull requests could not be listed, so its stuck ones are unknown. Check the token's access"
+    pulls_listed=false
+    return
+  fi
   while IFS=$'\t' read -r number url head; do
     [ -n "$number" ] || continue
     report_stuck "$1" "$number" "$url" "$head"
-  done < <(stuck_pulls_in "$1")
+  done <<< "$pulls"
 }
 
 check_installation() {
@@ -195,6 +208,10 @@ jq -e '.automerge == true' default.json > /dev/null || report "default.json must
 jq -e '.lockFileMaintenance.enabled == true and .lockFileMaintenance.automerge == true' default.json > /dev/null \
   || report "default.json must enable lock file maintenance and automerge it"
 disables_automerge < default.json && report "default.json must not turn automerge off inside a rule"
+# A rule that switches updates off holds them as surely as one that stops their merge. Only plugin-template's own pins are off.
+jq -e '[.. | objects | select(.enabled == false)] as $off
+  | ($off | length) == 1 and ($off[0].matchRepositories == ["tommystandards/plugin-template"])' default.json > /dev/null \
+  || report "default.json must not switch updates off, except plugin-template's own pins"
 # A release from outside the tommystandards organization waits, and a tommystandards pin does not. The one delay rule has exactly these
 # keys, so no matcher narrows it, and nothing else in the file skips or loosens the wait.
 jq -e '[.packageRules[] | select(has("minimumReleaseAge"))] as $delays
@@ -207,13 +224,14 @@ jq -e '[.packageRules[] | select(has("minimumReleaseAge"))] as $delays
     and ([.. | objects | select(has("minimumReleaseAge") or has("minimumReleaseAgeBehaviour") or has("internalChecksFilter") or has("internalChecksAsSuccess") or has("stabilityDays"))] | length) == 1' \
   default.json > /dev/null || report "default.json must delay every release from outside the tommystandards organization by 3 days, in one rule, and no tommystandards pin"
 # The org default config extends the preset and can override it, so it must not enable automerge either.
+disables_automerge < org-inherited-config.json && report "org-inherited-config.json turns automerge off, which would override the preset"
 enables_automerge < org-inherited-config.json && report "org-inherited-config.json enables automerge, which the preset already does"
 changes_merging < org-inherited-config.json && report "org-inherited-config.json sets a merge option, a release delay option or a nested preset"
 jq -e --arg preset "$preset" '.extends == [$preset]' org-inherited-config.json > /dev/null \
   || report "org-inherited-config.json must extend only $preset"
 # The preset's own merge settings are fixed: Renovate merges by pull request, after the checks, through its own API.
 jq -e '. as $top | .platformAutomerge == false and .automergeType == "pr" and .automergeStrategy == "merge-commit"
-  and ([.. | objects | keys[] | select(IN("ignoreTests", "requiredStatusChecks", "automergeSchedule", "internalChecksAsSuccess", "stabilityDays"))] | length == 0)
+  and ([.. | objects | keys[] | select(IN("ignoreTests", "requiredStatusChecks", "automergeSchedule", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation"))] | length == 0)
   and ([.. | objects | select(. != $top) | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy"))] | length == 0)
   and ([.. | objects | select(. != $top) | select(has("extends"))] | length == 0)
   and (.extends == ["config:recommended", "helpers:pinGitHubActionDigests"])' \
@@ -233,8 +251,13 @@ count=0
 awaiting=0
 stuck_titles=()
 open_stuck_issues=''
+pulls_listed=true
+issues_listed=true
 if [ -n "$issue_repository" ] && [ "$check_coverage" = true ]; then
-  open_stuck_issues=$(stuck_issues)
+  if ! open_stuck_issues=$(stuck_issues); then
+    report "${issue_repository}'s open issues could not be listed, so no issue is opened or closed for a stuck pull request"
+    issues_listed=false
+  fi
 fi
 open_stuck_titles=$(cut -f2- <<< "$open_stuck_issues")
 for row in "${repositories[@]}"; do
@@ -259,7 +282,7 @@ for row in "${repositories[@]}"; do
   done
 done
 
-if [ -n "$issue_repository" ] && [ "$check_coverage" = true ]; then
+if [ -n "$issue_repository" ] && [ "$check_coverage" = true ] && [ "$issues_listed" = true ] && [ "$pulls_listed" = true ]; then
   close_resolved_issues
 fi
 

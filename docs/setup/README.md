@@ -37,8 +37,8 @@ a change to the file, then wait a minute.
 ## Check the repositories
 
 The `renovate` workflow runs daily, on every change here and on demand. A change here is gated only on what the
-change can affect: the preset and each repository's own Renovate config. The two checks that depend on the state of
-the organization, dashboard coverage and the installation, run on the daily schedule and on demand, so a repository
+change can affect: the preset and each repository's own Renovate config. The checks that depend on the state of
+the organization, dashboard coverage, the installation and stuck pull requests, run on the daily schedule and on demand, so a repository
 the app has not reached yet fails the daily run and does not block a pull request here. It fails, and names each
 repository, when:
 
@@ -65,4 +65,4 @@ GH_TOKEN=$(gh auth token) .github/scripts/check-renovate.sh
 gh workflow run renovate.yml -R tommystandards/renovate-config
 ```
 
-Set `CHECK_COVERAGE=false` to leave the two organization checks out, as a pull request run does.
+Set `CHECK_COVERAGE=false` to leave the organization checks out, as a pull request run does.
