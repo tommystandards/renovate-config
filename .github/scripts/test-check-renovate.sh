@@ -11,22 +11,30 @@ scratch=$(mktemp -d "$cache_dir/check-renovate-test.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 # The fake gh answers `gh api [flags] <endpoint> [--jq <filter>]` from $FIXTURES: the endpoint without its query
-# string, with / turned into __, is the file name. A missing file is an API error.
+# string, with / turned into __, is the file name. A missing file is an API error. A write (-X POST or PATCH) changes
+# nothing: it appends the method, the endpoint and its fields to $FIXTURES/writes.
 mkdir "$scratch/bin"
 cat > "$scratch/bin/gh" << 'FAKE'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 2
 shift
-endpoint='' filter='.'
+endpoint='' filter='.' method=GET fields=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter=$2; shift ;;
     -H) shift ;;
+    -X) method=$2; shift ;;
+    -f) fields="$fields $2"; shift ;;
     --*) ;;
     *) endpoint=$1 ;;
   esac
   shift
 done
+if [ "$method" != GET ]; then
+  echo "$method $endpoint$fields" >> "$FIXTURES/writes"
+  echo "https://github.com/written"
+  exit 0
+fi
 file="$FIXTURES/$(sed 's|?.*||; s|/|__|g' <<< "$endpoint")"
 [ -f "$file" ] || { echo "gh: Not Found (HTTP 404): $endpoint" >&2; exit 1; }
 if [[ $endpoint == */contents/* ]]; then cat "$file"; else jq -r "$filter" "$file"; fi
@@ -67,6 +75,24 @@ add_repository() { # <name> <days since created> [archived] [fork] [has_issues]
 
 add_issues() { # <name> <issues JSON array>
   echo "$2" > "$FIXTURES/repos__tommystandards__$1__issues"
+}
+
+# A pull request Renovate opened <days ago> days ago, with the head commit <sha>.
+add_renovate_pull() { # <repository> <number> <days ago> <sha>
+  local file="$FIXTURES/repos__tommystandards__$1__pulls"
+  [ -f "$file" ] || echo '[]' > "$file"
+  jq --argjson number "$2" --arg created "$(timestamp "$3")" --arg sha "$4" --arg repository "$1" \
+    '. + [{number: $number, html_url: ("https://github.com/tommystandards/" + $repository + "/pull/" + ($number | tostring)), user: {login: "renovate[bot]"}, created_at: $created, head: {sha: $sha}}]' \
+    "$file" > "$file.tmp"
+  mv "$file.tmp" "$file"
+}
+
+add_check_runs() { # <repository> <sha> <check runs JSON array>
+  jq -n --argjson runs "$3" '{check_runs: $runs}' > "$FIXTURES/repos__tommystandards__$1__commits__$2__check-runs"
+}
+
+add_statuses() { # <repository> <sha> <statuses JSON array>
+  jq -n --argjson statuses "$3" '{statuses: $statuses}' > "$FIXTURES/repos__tommystandards__$1__commits__$2__status"
 }
 
 dashboard='{"number": 1, "title": "Dependency Dashboard", "user": {"login": "renovate[bot]"}}'
@@ -201,30 +227,6 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "dependencyDashboar
 run_check
 assert "a repository config that leaves the dashboard on passes" "$status"
 
-new_case preset_automerges_all
-jq '.automerge = true' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that automerges every update fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_automerges_other_group
-jq '.packageRules += [{matchPackageNames: ["**"], automerge: true}]' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that automerges a rule besides the non-major updates and the pins fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_automerges_major
-jq '.packageRules[0].matchUpdateTypes += ["major"]' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that automerges major updates fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_non_major_stay
-jq 'del(.packageRules[0].automerge)' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that stops automerging non-major updates fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
 new_case preset_no_release_age
 jq 'del(.packageRules[2].minimumReleaseAge)' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
@@ -263,18 +265,6 @@ mv "$case_dir/org.tmp" "$case_dir/org-inherited-config.json"
 run_check
 assert "an org default config that removes the release delay fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_non_major_narrowed
-jq '.packageRules[0].matchPackageNames = ["nothing"]' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that narrows the non-major automerge rule fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_automerge_outside_rules
-jq '.lockFileMaintenance += {automerge: true, matchUpdateTypes: ["patch"]}' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that automerges lock file maintenance under a non-major matcher fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
 new_case repository_internal_checks
 add_repository eager 30
 add_issues eager "[$dashboard]"
@@ -291,59 +281,104 @@ echo '{"extends": ["github>tommystandards/renovate-config"], "stabilityDays": 0}
 run_check
 assert "a repository config that sets stabilityDays fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_automerges_third_party_digest
-jq '.packageRules[0].matchUpdateTypes += ["digest"]' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
+new_case preset_automerges_everything
 run_check
-assert "a preset that automerges digest updates of anything but tommystandards pins fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "the shipped preset automerges every update, lock file maintenance included" "$status"
 
-new_case preset_digest_after_pins
-jq '.packageRules |= (map(select(.groupName == "digest updates")) as $digest | map(select(.groupName != "digest updates")) + $digest)' "$case_dir/default.json" > "$case_dir/default.tmp"
+new_case preset_stops_automerging
+jq '.automerge = false' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
-assert "a preset that groups digest updates after the pin rule fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a preset that stops automerging by default fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_digest_group_renamed
-jq '(.packageRules[] | select(.groupName == "digest updates") | .groupName) = "non-major dependencies"' "$case_dir/default.json" > "$case_dir/default.tmp"
+new_case preset_lock_file_maintenance_waits
+jq 'del(.lockFileMaintenance.automerge)' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
-assert "a preset that puts digest updates in the automerging group fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a preset whose lock file maintenance does not automerge fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_digest_in_automerging_group
-jq '.packageRules += [{matchUpdateTypes: ["digest"], groupName: "non-major dependencies"}]' "$case_dir/default.json" > "$case_dir/default.tmp"
+new_case preset_major_waits
+jq '.packageRules += [{matchUpdateTypes: ["major"], automerge: false}]' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
-assert "a preset with another rule that puts digest updates in the automerging group fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a preset that holds major updates for a review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_other_digest_group
-jq '.packageRules += [{matchUpdateTypes: ["digest"], groupName: "other digests"}]' "$case_dir/default.json" > "$case_dir/default.tmp"
+new_case preset_digest_waits
+jq '(.packageRules[] | select(.groupName == "digest updates")) += {automerge: false}' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
-assert "a preset with a later group for digest updates fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a preset that holds digest updates for a review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_pins_stay
-jq '(.packageRules[] | select(.groupName == "tommystandards publisher pins")) |= del(.automerge)' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
+new_case stuck_pull
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_renovate_pull stuck 7 3 aaa111
+add_check_runs stuck aaa111 '[{"name": "Rulesets hold", "conclusion": "failure", "status": "completed"}, {"name": "lint", "conclusion": "success", "status": "completed"}, {"name": "slow", "conclusion": null, "status": "in_progress"}]'
+add_statuses stuck aaa111 '[{"context": "renovate/artifacts", "state": "failure"}, {"context": "renovate/stability-days", "state": "success"}]'
 run_check
-assert "a preset that stops automerging the pins fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a Renovate pull request open for days fails the check" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "the failure names the pull request" "$(contains 'https://github.com/tommystandards/stuck/pull/7 has been open more than 1 day' && echo 0 || echo 1)"
+assert "the failure names the failing and unfinished checks" "$(contains 'Rulesets hold (failure), slow (in_progress), renovate/artifacts (failure)' && echo 0 || echo 1)"
+assert "the failure leaves out a passing check" "$(contains 'lint (' && echo 1 || echo 0)"
+assert "no issue is opened without a repository for it" "$([ ! -f "$FIXTURES/writes" ] && echo 0 || echo 1)"
 
-new_case preset_nested_automerge
-jq '.lockFileMaintenance.automerge = true' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
+new_case stuck_pull_issue
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard]"
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_renovate_pull stuck 7 3 aaa111
+add_check_runs stuck aaa111 '[{"name": "Rulesets hold", "conclusion": "failure", "status": "completed"}]'
+add_statuses stuck aaa111 '[]'
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a stuck pull request opens one issue in the issue repository" "$([ "$(grep -c '^POST repos/tommystandards/renovate-config/issues ' "$FIXTURES/writes")" -eq 1 ] && echo 0 || echo 1)"
+assert "the issue is titled for the pull request" "$(grep -qF 'title=Renovate pull request tommystandards/stuck#7 is stuck' "$FIXTURES/writes" && echo 0 || echo 1)"
+assert "the issue says why" "$(grep -qF 'Rulesets hold (failure)' "$FIXTURES/writes" && echo 0 || echo 1)"
+
+new_case stuck_pull_issue_exists
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\"}]"
+add_repository stuck 30
+add_issues stuck "[$dashboard]"
+add_renovate_pull stuck 7 3 aaa111
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a stuck pull request that has an issue gets no second one" "$([ ! -f "$FIXTURES/writes" ] && echo 0 || echo 1)"
+
+new_case stuck_pull_resolved
+add_repository renovate-config 30
+add_issues renovate-config "[$dashboard, {\"number\": 9, \"title\": \"Renovate pull request tommystandards/stuck#7 is stuck\"}, {\"number\": 10, \"title\": \"Another issue\"}]"
+ISSUE_REPOSITORY=tommystandards/renovate-config run_check
+assert "a check with no stuck pull request passes" "$status"
+assert "the issue of a pull request that is gone closes" "$([ "$(grep -c '^PATCH repos/tommystandards/renovate-config/issues/9 ' "$FIXTURES/writes")" -eq 1 ] && echo 0 || echo 1)"
+assert "an unrelated issue stays open" "$(grep -q 'issues/10 ' "$FIXTURES/writes" && echo 1 || echo 0)"
+
+new_case young_pull
+add_repository young 30
+add_issues young "[$dashboard]"
+add_renovate_pull young 3 0 bbb222
 run_check
-assert "a preset that automerges lock file maintenance fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a Renovate pull request under a day old passes" "$status"
+
+new_case other_author_pull
+add_repository mine 30
+add_issues mine "[$dashboard]"
+add_renovate_pull mine 4 9 ccc333
+jq '.[0].user.login = "someone"' "$FIXTURES/repos__tommystandards__mine__pulls" > "$FIXTURES/p.tmp"
+mv "$FIXTURES/p.tmp" "$FIXTURES/repos__tommystandards__mine__pulls"
+run_check
+assert "an old pull request from a person is not Renovate's" "$status"
+
+new_case change_run_pull
+add_repository stuck 30
+add_renovate_pull stuck 7 3 aaa111
+CHECK_COVERAGE=false run_check
+assert "a run that gates a change leaves stuck pull requests to the daily run" "$status"
 
 new_case preset_automerge_extends
 jq '.extends += [":automergeDigest"]' "$case_dir/default.json" > "$case_dir/default.tmp"
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
 assert "a preset that extends an automerge preset fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_widened_pins
-jq '(.packageRules[] | select(.groupName == "tommystandards publisher pins") | .matchPackageNames) = ["**"]' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that widens the automerging pin rule fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 new_case repository_automerges
 add_repository eager 30
@@ -360,12 +395,6 @@ echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos_
 echo '{"extends": ["github>tommystandards/renovate-config", ":automergeAll"]}' > "$FIXTURES/repos__tommystandards__eager__contents__renovate.json"
 run_check
 assert "a repository config that extends an automerge preset fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
-
-new_case preset_duplicate_pin_rule
-jq '.packageRules = [{groupName: "tommystandards publisher pins", matchPackageNames: ["**"], automerge: true}] + .packageRules' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset with a second, wider pin rule fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 new_case preset_long_automerge_preset
 jq '.extends += ["default:automergeAll"]' "$case_dir/default.json" > "$case_dir/default.tmp"

@@ -26,8 +26,9 @@ a change to the file, then wait a minute.
   and no onboarding pull request.
 - `tommystandards/tommystandards` gets one pull request, "Update tommystandards publisher pins", whenever a publisher's default branch
   moves. Renovate merges it when the checks pass.
-- A minor, patch, pin or pinDigest pull request merges itself, and so does the pin pull request. A major update, a digest update
-  of anything but a `tommystandards` pin, a third-party git pin and lock file maintenance wait for a review by design. If a pull request that should merge itself waits, check whether
+- Every pull request merges itself once its checks pass: minor, patch, pin and pinDigest updates, digest and major
+  updates, lock file maintenance and the pin pull request. One whose checks fail waits, and the daily check opens an issue
+  here for it after a day. If a pull request whose checks pass waits, check whether
   the repository now has a branch ruleset or required review. Renovate merges as the app, so such a rule needs the app
   as a bypass actor. A release from outside the organization also waits three days, with no pull request yet: the update is listed as
   pending on the Dependency Dashboard until then. Renovate also merges only a branch whose checks pass, so a
@@ -48,6 +49,9 @@ repository, when:
 - the app's installation is not on **All repositories**. This needs a token that can read the organization's
   installations. The workflow's own token cannot, so it skips this part and says so in its log; run the script with
   an owner's token to include it;
+- a Renovate pull request has been open more than a day. The check opens an issue in this repository for it, titled
+  "Renovate pull request OWNER/REPO#N is stuck", naming the checks that hold it, and closes the issue once the pull
+  request is closed or merged. The scheduled and manual runs need `issues: write`, which the workflow grants;
 - a repository's own Renovate config extends anything but `github>tommystandards/renovate-config`, turns automerge on or off, turns the dashboard off or sets a release delay option.
 
 A repository gets two days after it is created before it must have a dashboard, because Renovate needs a run or

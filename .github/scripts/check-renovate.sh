@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Fail when Renovate does not keep the organization's repositories current. That is when:
-#   - default.json automerges a major update or a digest update outside the tommystandards pins, or stops enabling the Dependency Dashboard;
+#   - default.json stops automerging every update, or lock file maintenance, or stops enabling the Dependency Dashboard;
 #   - default.json delays a release from outside the tommystandards organization by anything but 3 days, or delays a tommystandards pin;
 #   - a repository has its own Renovate config that extends anything but the preset, turns automerge on or off, sets a
 #     release delay option or turns the dashboard off;
 #   - a repository has no open Dependency Dashboard issue from Renovate, which is how a repository the app
 #     does not cover shows up, a day after it is added;
-#   - the Renovate app is installed on selected repositories instead of all of them.
-# The last two depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
+#   - the Renovate app is installed on selected repositories instead of all of them;
+#   - a Renovate pull request has been open more than a day, which means its checks fail or something else holds it. The
+#     check opens an issue in ISSUE_REPOSITORY, if set, naming the pull request and what holds it, and closes that issue
+#     once the pull request is gone.
+# The last three depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
 # them out, for a run that gates a change. They run by default.
-# Needs gh and jq, and GH_TOKEN with read access to the organization's repositories. A token that cannot read
+# Needs gh and jq, and GH_TOKEN with read access to the organization's repositories, and write access to issues in
+# ISSUE_REPOSITORY when that is set. A token that cannot read
 # the app's installation skips that one check. A repository the token cannot list is not checked.
 set -euo pipefail
 
@@ -24,6 +28,10 @@ installations_url="https://github.com/organizations/${organization}/settings/ins
 # two days before it must have one.
 grace_days=2
 check_coverage=${CHECK_COVERAGE:-true}
+issue_repository=${ISSUE_REPOSITORY:-}
+# A Renovate pull request merges itself once its checks pass, which takes hours at most.
+stuck_after_days=1
+stuck_title_pattern='Renovate pull request .+#[0-9]+ is stuck$'
 problems=0
 
 report() {
@@ -74,10 +82,10 @@ check_config() { # <source> <config JSON>
     report "$source disables automerge"
   fi
   if enables_automerge <<< "$config"; then
-    report "$source enables or configures automerge, which could let an update merge without a review"
+    report "$source enables or configures automerge, which the preset already does for every update"
   fi
   if changes_merging <<< "$config"; then
-    report "$source sets a merge option, a release delay option or a nested preset, which could let an update merge without a review or a wait"
+    report "$source sets a merge option, a release delay option or a nested preset, which could change when an update merges"
   fi
   if disables_dashboard <<< "$config"; then
     report "$source turns off the ${dashboard_title}, which is how this check sees that Renovate covers the repository"
@@ -109,6 +117,64 @@ check_dashboard() { # <repository> <created within the grace period> <fork> <has
   fi
 }
 
+# Tab-separated number, URL and head commit of each Renovate pull request open longer than stuck_after_days.
+stuck_pulls_in() { # <repository>
+  gh api --paginate "repos/${1}/pulls?state=open&per_page=100" \
+    --jq ".[] | select(.user.login == \"${dashboard_author}\" and ((.created_at | fromdateiso8601) < now - ${stuck_after_days} * 86400)) | [.number, .html_url, .head.sha] | @tsv"
+}
+
+# What holds a pull request: the checks and statuses on its head that have failed, or have not finished.
+holding_checks() { # <repository> <head commit>
+  local runs statuses
+  runs=$(gh api "repos/${1}/commits/${2}/check-runs?per_page=100" \
+    --jq '.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name) (\(.conclusion // .status))"' 2> /dev/null || true)
+  statuses=$(gh api "repos/${1}/commits/${2}/status" \
+    --jq '.statuses[] | select(.state != "success") | "\(.context) (\(.state))"' 2> /dev/null || true)
+  local holding
+  holding=$(printf '%s\n%s\n' "$runs" "$statuses" | grep -v '^$' | paste -sd ',' - | sed 's/,/, /g' || true)
+  echo "${holding:-no check fails, so look at the merge state}"
+}
+
+# Open issues in ISSUE_REPOSITORY that this check opened for a stuck pull request, one title per line.
+stuck_issues() {
+  gh api --paginate "repos/${issue_repository}/issues?state=open&per_page=100" \
+    --jq '.[] | select(has("pull_request") | not) | "\(.number)\t\(.title)"' | grep -P "^[0-9]+\t${stuck_title_pattern}" || true
+}
+
+# Report a stuck pull request, and open an issue for it when there is none. A pull request never gets a second issue.
+report_stuck() { # <repository> <number> <URL> <head commit>
+  local title why
+  title="Renovate pull request ${1}#${2} is stuck"
+  why=$(holding_checks "$1" "$4")
+  report "${3} has been open more than ${stuck_after_days} day, so it is not merging itself: ${why}"
+  stuck_titles+=("$title")
+  if [ -n "$issue_repository" ] && ! grep -qxF -- "$title" <<< "$open_stuck_titles"; then
+    gh api -X POST "repos/${issue_repository}/issues" -f title="$title" \
+      -f body="${3} was opened by Renovate more than ${stuck_after_days} day ago and has not merged. Holding it: ${why}. Fix the cause, or the pull request, and Renovate merges it once its checks pass. This issue closes itself, from the daily check, once the pull request is closed or merged." \
+      --jq '.html_url' > /dev/null
+  fi
+}
+
+# Close the issues of pull requests that are no longer stuck.
+close_resolved_issues() {
+  local number title
+  while IFS=$'\t' read -r number title; do
+    [ -n "$number" ] || continue
+    if ! printf '%s\n' "${stuck_titles[@]}" | grep -qxF -- "$title"; then
+      gh api -X PATCH "repos/${issue_repository}/issues/${number}" -f state=closed -f state_reason=completed --jq '.html_url' > /dev/null
+    fi
+  done <<< "$open_stuck_issues"
+}
+
+check_pulls() { # <repository>
+  [ "$check_coverage" = true ] || return 0
+  local number url head
+  while IFS=$'\t' read -r number url head; do
+    [ -n "$number" ] || continue
+    report_stuck "$1" "$number" "$url" "$head"
+  done < <(stuck_pulls_in "$1")
+}
+
 check_installation() {
   local selection
   if ! selection=$(gh api "orgs/${organization}/installations" \
@@ -123,31 +189,12 @@ check_installation() {
   fi
 }
 
-# Only minor, patch, pin and pinDigest updates and the pin group automerge: a major or other digest update needs a review, and the ruleset lets Renovate past
-# the required `review` status.
-jq -e '.automerge == false' default.json > /dev/null || report "default.json must not automerge updates by default"
-# Every automerging object, anywhere in the file, is a direct package rule: the non-major rule, which has exactly these
-# keys so no matcher narrows it, or the pin rule, which matches only tommystandards git pins. Each is there once.
-jq -e '[.packageRules[] | select(.groupName == "tommystandards publisher pins")] as $pins
-  | [.packageRules[] | select(.automerge == true and .groupName == "non-major dependencies")] as $rules
-  | ($pins | length) == 1 and ($pins[0].automerge == true)
-    and ($pins | all(.matchDatasources == ["git-refs"] and .matchPackageNames == ["https://github.com/tommystandards/**"]))
-    and ($rules | length) == 1 and ($rules[0] | del(.description)) == {matchDatasources: ["!git-refs"], matchUpdateTypes: ["minor", "patch", "pin", "pinDigest"], groupName: "non-major dependencies", automerge: true}
-    and ([.. | objects | select(.automerge == true)] == ([.packageRules[] | select(.automerge == true)]))
-    and ([.packageRules[] | select(.automerge == true)] | length) == 2' \
-  default.json > /dev/null || report "default.json must automerge only the non-major update types and one tommystandards publisher pins group, which matches only tommystandards git pins"
-# The review-only digest group is one rule with exactly these keys and comes before the pin rule, so the tommystandards pins,
-# which the pin rule groups later, keep their own group and neither automerging group takes a digest.
-jq -e '[.packageRules[] | .groupName] as $groups
-  | [.packageRules[] | select(.groupName == "digest updates")] as $digests
-  | ([.packageRules[] | select(.groupName == "non-major dependencies" or .groupName == "tommystandards publisher pins")] | length) == 2
-    and ([.packageRules[] | select(has("groupName"))] | length) == 3
-    and ($digests | length) == 1 and ($digests[0] | del(.description)) == {matchUpdateTypes: ["digest"], groupName: "digest updates"}
-    and ($groups | index("digest updates")) < ($groups | index("tommystandards publisher pins"))' \
-  default.json > /dev/null || report "default.json must group digest updates in one rule, before the tommystandards publisher pins rule, with no automerge"
-# Nothing below the top level may switch automerge off again, which would stop those updates merging.
-jq -e '[.packageRules[], .lockFileMaintenance] | all(.automerge != false)' default.json > /dev/null \
-  || report "default.json must not turn automerge off inside a rule"
+# Every update merges itself once its checks pass, a major one included, because no agent or person is meant to merge
+# one. Automerge is on at the top, lock file maintenance has it too, and nothing anywhere turns it off again.
+jq -e '.automerge == true' default.json > /dev/null || report "default.json must automerge every update by default"
+jq -e '.lockFileMaintenance.enabled == true and .lockFileMaintenance.automerge == true' default.json > /dev/null \
+  || report "default.json must enable lock file maintenance and automerge it"
+disables_automerge < default.json && report "default.json must not turn automerge off inside a rule"
 # A release from outside the tommystandards organization waits, and a tommystandards pin does not. The one delay rule has exactly these
 # keys, so no matcher narrows it, and nothing else in the file skips or loosens the wait.
 jq -e '[.packageRules[] | select(has("minimumReleaseAge"))] as $delays
@@ -160,7 +207,7 @@ jq -e '[.packageRules[] | select(has("minimumReleaseAge"))] as $delays
     and ([.. | objects | select(has("minimumReleaseAge") or has("minimumReleaseAgeBehaviour") or has("internalChecksFilter") or has("internalChecksAsSuccess") or has("stabilityDays"))] | length) == 1' \
   default.json > /dev/null || report "default.json must delay every release from outside the tommystandards organization by 3 days, in one rule, and no tommystandards pin"
 # The org default config extends the preset and can override it, so it must not enable automerge either.
-enables_automerge < org-inherited-config.json && report "org-inherited-config.json enables automerge"
+enables_automerge < org-inherited-config.json && report "org-inherited-config.json enables automerge, which the preset already does"
 changes_merging < org-inherited-config.json && report "org-inherited-config.json sets a merge option, a release delay option or a nested preset"
 jq -e --arg preset "$preset" '.extends == [$preset]' org-inherited-config.json > /dev/null \
   || report "org-inherited-config.json must extend only $preset"
@@ -184,10 +231,17 @@ repositories=()
 [ -z "$listing" ] || mapfile -t repositories <<< "$listing"
 count=0
 awaiting=0
+stuck_titles=()
+open_stuck_issues=''
+if [ -n "$issue_repository" ] && [ "$check_coverage" = true ]; then
+  open_stuck_issues=$(stuck_issues)
+fi
+open_stuck_titles=$(cut -f2- <<< "$open_stuck_issues")
 for row in "${repositories[@]}"; do
   IFS=$'\t' read -r repository recent fork has_issues <<< "$row"
   count=$((count + 1))
   check_dashboard "$repository" "$recent" "$fork" "$has_issues"
+  check_pulls "$repository"
   # An empty repository has no tree: gh api exits non-zero with HTTP 409 and the loop moves on.
   files=$(gh api "repos/${repository}/git/trees/HEAD?recursive=1" \
     --jq '.tree[] | select(.type == "blob") | .path' 2> /dev/null || true)
@@ -204,6 +258,10 @@ for row in "${repositories[@]}"; do
     esac
   done
 done
+
+if [ -n "$issue_repository" ] && [ "$check_coverage" = true ]; then
+  close_resolved_issues
+fi
 
 if [ "$check_coverage" = true ]; then
   echo "checked ${count} repositories (${awaiting} created within ${grace_days} days, so not yet expected to have a dashboard), ${problems} problems"

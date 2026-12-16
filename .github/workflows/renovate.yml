@@ -11,11 +11,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     # The ruleset on main requires this name.
     name: Renovate automerge
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write # an issue for each Renovate pull request that has been open more than a day
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,3 +33,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Coverage depends on the organization, not on the change, so a push or pull request does not fail on it.
           CHECK_COVERAGE: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          # Only the daily and manual runs look at pull requests, so only they open issues.
+          ISSUE_REPOSITORY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.repository || '' }}
