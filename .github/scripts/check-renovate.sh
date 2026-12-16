@@ -3,7 +3,7 @@
 #   - default.json stops automerging every update, or lock file maintenance, or stops enabling the Dependency Dashboard;
 #   - default.json delays a release from outside the tommystandards organization by anything but 3 days, or delays a tommystandards pin;
 #   - a repository has its own Renovate config that extends anything but the preset, turns automerge on or off, sets a
-#     release delay option, holds updates for approval or a limit, or turns the dashboard off;
+#     release delay option, holds updates for approval or a limit, switches off an update type or every package, or turns the dashboard off;
 #   - a repository has no open Dependency Dashboard issue from Renovate, which is how a repository the app
 #     does not cover shows up, a day after it is added;
 #   - the Renovate app is installed on selected repositories instead of all of them;
@@ -55,9 +55,10 @@ enables_automerge() {
 }
 
 # True when a config other than the preset sets anything else that changes whether or how an update merges: a
-# merge or hold setting anywhere, or an `extends` below the top level, whose preset
-# this check does not inspect. A rule that disables one dependency or manager is a repository's own business, so it passes,
-# and so do the settings that skip a dependency: the check is best-effort, and a pull request held by one of those still
+# merge or hold setting anywhere, switching off an update type (a `matchUpdateTypes` rule or a `major`, `minor`, `patch`,
+# `digest`, `pin`, `pinDigest` or `lockFileMaintenance` block), every package or everything, or an `extends` below the
+# top level, whose preset this check does not inspect. A rule that disables only the dependencies or managers it names is
+# a repository's own business, so it passes, and so do the settings that skip a dependency: the check is best-effort, and a pull request held by one of those still
 # shows up as a stuck one.
 changes_merging() {
   jq -e '. as $top
