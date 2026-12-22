@@ -18,18 +18,20 @@ cat > "$scratch/bin/gh" << 'FAKE'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 2
 shift
-endpoint='' filter='.' method=GET fields=''
+endpoint='' filter='.' method=GET fields='' name=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter=$2; shift ;;
     -H) shift ;;
     -X) method=$2; shift ;;
-    -f) fields="$fields $2"; shift ;;
+    -f) fields="$fields $2"; [[ $2 != name=* ]] || name=${2#name=}; shift ;;
     --*) ;;
     *) endpoint=$1 ;;
   esac
   shift
 done
+# A GraphQL query is a read, served from graphql__<repository name>.
+[ "$endpoint" != graphql ] || endpoint="graphql__$name"
 if [ "$method" != GET ]; then
   echo "$method $endpoint$fields" >> "$FIXTURES/writes"
   [ -z "${FAIL_WRITES:-}" ] || { echo "gh: Forbidden (HTTP 403)" >&2; exit 1; }
@@ -624,6 +626,32 @@ jq '.dependencyDashboard.enabled = false' "$case_dir/default.json" > "$case_dir/
 mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
 assert "a preset that turns the dashboard off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case auto_merge_off
+add_repository slow 30
+add_issues slow "[$dashboard]"
+echo '{"data": {"repository": {"autoMergeAllowed": false}}}' > "$FIXTURES/graphql__slow"
+run_check
+assert "a repository that does not allow auto-merge fails" "$([ "$status" -ne 0 ] && contains 'tommystandards/slow does not allow auto-merge' && echo 0 || echo 1)"
+CHECK_COVERAGE=false run_check
+assert "a run that gates a change ignores the repository's auto-merge setting" "$status"
+
+new_case no_required_check
+add_repository bare 30
+add_issues bare "[$dashboard]"
+echo '{"data": {"repository": {"autoMergeAllowed": true}}}' > "$FIXTURES/graphql__bare"
+echo '[{"type": "pull_request"}]' > "$FIXTURES/repos__tommystandards__bare__rules__branches__main"
+run_check
+assert "a repository that requires no check fails" "$([ "$status" -ne 0 ] && contains 'tommystandards/bare requires no status check' && echo 0 || echo 1)"
+echo '[{"type": "required_status_checks"}]' > "$FIXTURES/repos__tommystandards__bare__rules__branches__main"
+run_check
+assert "a repository that allows auto-merge and requires a check passes" "$status"
+
+new_case preset_renames_no_status
+jq 'del(.statusCheckNames)' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset that stops posting review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 # The workflow is what picks the mode, so it must turn coverage on for the schedule and a manual run only.
 coverage_line=$(grep 'CHECK_COVERAGE:' "$repository_root/.github/workflows/renovate.yml" || true)

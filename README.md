@@ -27,16 +27,18 @@ flowchart TB
 | 3 | The app reads `org-inherited-config.json` from this repository at the start of each run. |
 | 4 | For each repository it opens one pull request per group, then merges it itself once the checks pass, whatever the update type. |
 | 5 | For a `tommystandards` pin, in a marketplace file, a workflow or an `action.yml`, it looks up the head of the pinned repository's default branch. |
-| 6 | A daily workflow, which a pull request here runs without the organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a Renovate pull request has been open more than a day, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval or a limit. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
+| 6 | A daily workflow, which a pull request here runs without the organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a public repository does not allow auto-merge or requires no check, when a Renovate pull request has been open more than a day, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval or a limit. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
 
 ## What the preset does
 
-- Automerges every update, through Renovate itself (`platformAutomerge: false`), after the checks pass: minor, patch,
-  pin, pinDigest, digest and major updates, lock file maintenance and the group of `tommystandards` pins below. Nobody
-  reviews one, because the owner decided that every update merges itself unless a test fails (Tommy, 2026-12-16). The
-  repositories' rulesets let Renovate merge without the required `review` status, and every update uses that. GitHub's
-  own auto-merge would wait for a status Renovate never sets. A repository that wants a gate on an update puts it in a
-  test, which fails the pull request.
+- Merges every update as soon as its checks pass, through GitHub's auto-merge (`platformAutomerge: true`): minor,
+  patch, pin, pinDigest, digest and major updates, lock file maintenance and the group of `tommystandards` pins below.
+  Nobody reviews one, because the owner decided that every update merges itself unless a test fails (Tommy,
+  2026-12-16). Renovate posts the required `review` status on its own updates, by naming its release-age status
+  `review` with a wait of `0 days` outside the delay below, so GitHub does not wait for another Renovate run. It posts
+  nothing on a branch someone else has pushed to, which then needs its own review. GitHub waits only for required
+  checks, so a repository that wants a gate on an update puts it in a required test. A repository needs "Allow
+  auto-merge" on and a required check; without them Renovate merges on a later run.
 - Leaves a pull request whose checks fail open, and the daily check opens an issue for it once it has been open a day.
   A fix to the cause, or a rule in the repository's own Renovate config, such as `allowedVersions` for a release a
   dependency does not accept yet, lets Renovate merge it. The issue closes itself when the pull request is gone.
