@@ -17,14 +17,7 @@ if (preset.minimumReleaseAgeBehaviour !== 'timestamp-required') {
 
 for (const [depName, upgrade] of Object.entries(upgrades)) {
   const status = await computeInternalChecksStatus({
-    upgrades: [
-      {
-        ...upgrade,
-        depName,
-        minimumReleaseAge: preset.minimumReleaseAge,
-        minimumReleaseAgeBehaviour: preset.minimumReleaseAgeBehaviour,
-      },
-    ],
+    upgrades: [{ ...preset, ...upgrade, depName }],
   });
   if (status?.stabilityStatus !== 'green') {
     console.error(`Renovate would not post review on a ${depName} update: ${JSON.stringify(status)}`);
