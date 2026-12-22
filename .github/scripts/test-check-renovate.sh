@@ -107,6 +107,7 @@ add_statuses() { # <repository> <sha> <statuses JSON array>
   jq -n --argjson statuses "$3" '{statuses: $statuses}' > "$FIXTURES/repos__tommystandards__$1__commits__$2__status"
 }
 
+status_case=0
 dashboard='{"number": 1, "title": "Dependency Dashboard", "user": {"login": "renovate[bot]"}}'
 
 run_check() { # sets $output and $status; CHECK_COVERAGE comes from the caller's environment
@@ -675,11 +676,29 @@ mv "$case_dir/default.tmp" "$case_dir/default.json"
 run_check
 assert "a preset rule that stops posting review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
-new_case preset_renames_no_status
-jq 'del(.statusCheckNames)' "$case_dir/default.json" > "$case_dir/default.tmp"
-mv "$case_dir/default.tmp" "$case_dir/default.json"
-run_check
-assert "a preset that stops posting review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+# Each of these keeps the release-delay keys as they are, so only the rule on the status can fail it.
+# shellcheck disable=SC2016 # the backticks are literal
+for mutation in \
+  '.statusCheckNames.minimumReleaseAge = "renovate/stability-days"' \
+  '.statusCheckWhen = {mergeConfidence: "never"}' \
+  '.packageRules[0].statusCheckNames = {mergeConfidence: null}' \
+  '.packageRules[0].statusCheckWhen = {mergeConfidence: "never"}'; do
+  new_case "preset_status_$((status_case += 1))"
+  jq "$mutation" "$case_dir/default.json" > "$case_dir/default.tmp"
+  mv "$case_dir/default.tmp" "$case_dir/default.json"
+  run_check
+  assert "a preset with $mutation fails on the review status" "$([ "$status" -ne 0 ] && contains 'post `review` on every update' && echo 0 || echo 1)"
+done
+
+for setting in statusCheckNames statusCheckWhen; do
+  new_case "repository_$setting"
+  add_repository quiet 30
+  add_issues quiet "[$dashboard]"
+  echo '{"tree": [{"type": "blob", "path": "renovate.json"}]}' > "$FIXTURES/repos__tommystandards__quiet__git__trees__HEAD"
+  echo '{"extends": ["github>tommystandards/renovate-config"], "'"$setting"'": {"mergeConfidence": null}}' > "$FIXTURES/repos__tommystandards__quiet__contents__renovate.json"
+  run_check
+  assert "a repository config that sets $setting fails" "$([ "$status" -ne 0 ] && contains 'tommystandards/quiet' && echo 0 || echo 1)"
+done
 
 # The workflow is what picks the mode, so it must turn coverage on for the schedule and a manual run only.
 coverage_line=$(grep 'CHECK_COVERAGE:' "$repository_root/.github/workflows/renovate.yml" || true)
@@ -687,6 +706,11 @@ assert "the workflow checks coverage on a schedule and a manual run only" \
   "$([[ $coverage_line == *"github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"* ]] && echo 0 || echo 1)"
 assert "the required check keeps its name" \
   "$(grep -q '^    name: Renovate automerge$' "$repository_root/.github/workflows/renovate.yml" && echo 0 || echo 1)"
+
+# main requires these beside `review`: GitHub merges an update without waiting for a check it does not require.
+assert "the required validation checks keep their names" \
+  "$(grep -q '^    name: Renovate config validator$' "$repository_root/.github/workflows/validate.yml" &&
+    grep -q '^    name: Check script tests$' "$repository_root/.github/workflows/validate.yml" && echo 0 || echo 1)"
 
 [ "$failures" -eq 0 ] || { echo "${failures} failed"; exit 1; }
 echo "all passed"

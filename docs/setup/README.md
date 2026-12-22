@@ -29,7 +29,9 @@ a change to the file, then wait a minute.
 - Every pull request merges itself once its required checks pass: minor, patch, pin and pinDigest updates, digest and
   major updates, lock file maintenance and the pin pull request. One whose checks fail waits, and the daily check opens
   an issue here for it after a day. Each public repository needs "Allow auto-merge" turned on in its settings and a
-  ruleset that requires at least one test besides `review`, which Renovate posts on its own updates. A release from outside the organization also waits three days, with no pull request yet: the update is listed as
+  ruleset that requires at least one test besides `review`, which Renovate posts on its own updates. If an update whose checks pass stays
+  open, look for a rule that asks for something else, such as an approving review, which GitHub waits for, or a required
+  check that does not run on it. A release from outside the organization also waits three days, with no pull request yet: the update is listed as
   pending on the Dependency Dashboard until then. A repository with no workflow on pull requests waits for a later Renovate run.
 
 ## Check the repositories

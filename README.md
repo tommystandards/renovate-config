@@ -41,7 +41,7 @@ flowchart TB
   auto-merge" on and a required test as well as `review`; without them an update waits for a later Renovate run, or merges untested.
 - Leaves a pull request whose checks fail open, and the daily check opens an issue for it once it has been open a day.
   A fix to the cause, or a rule in the repository's own Renovate config, such as `allowedVersions` for a release a
-  dependency does not accept yet, lets Renovate merge it. The issue closes itself when the pull request is gone.
+  dependency does not accept yet, lets it merge. The issue closes itself when the pull request is gone.
 - Waits three days after a release from outside the `tommystandards` organization (`minimumReleaseAge`), so a bad or
   malicious release is usually pulled before it lands. Only a source with a release time gets the delay: a third-party git
   pin or a moved action tag has none, so it merges the night after its checks pass, which is the owner's decision. A `tommystandards` pin has no delay (the rule exempts packages named `tommystandards/…` or `https://github.com/tommystandards/…`), and a security fix is exempt,
