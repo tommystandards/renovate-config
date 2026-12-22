@@ -75,6 +75,15 @@ add_repository() { # <name> <days since created> [archived] [fork] [has_issues]
     "$FIXTURES/orgs__tommystandards__repos" > "$FIXTURES/repos.tmp"
   mv "$FIXTURES/repos.tmp" "$FIXTURES/orgs__tommystandards__repos"
   echo '[]' > "$FIXTURES/repos__tommystandards__$1__pulls"
+  echo '{"data": {"repository": {"autoMergeAllowed": true}}}' > "$FIXTURES/graphql__$1"
+  required_checks "$1" test review
+}
+
+required_checks() { # <repository> <context>...
+  local repository=$1
+  shift
+  jq -n '[{type: "required_status_checks", parameters: {required_status_checks: [$ARGS.positional[] | {context: .}]}}]' \
+    --args "$@" > "$FIXTURES/repos__tommystandards__${repository}__rules__branches__main"
 }
 
 add_issues() { # <name> <issues JSON array>
@@ -636,16 +645,35 @@ assert "a repository that does not allow auto-merge fails" "$([ "$status" -ne 0 
 CHECK_COVERAGE=false run_check
 assert "a run that gates a change ignores the repository's auto-merge setting" "$status"
 
-new_case no_required_check
+new_case no_required_test
 add_repository bare 30
 add_issues bare "[$dashboard]"
-echo '{"data": {"repository": {"autoMergeAllowed": true}}}' > "$FIXTURES/graphql__bare"
+required_checks bare review
+run_check
+assert "a repository that requires only review fails" "$([ "$status" -ne 0 ] && contains 'tommystandards/bare requires no test' && echo 0 || echo 1)"
 echo '[{"type": "pull_request"}]' > "$FIXTURES/repos__tommystandards__bare__rules__branches__main"
 run_check
-assert "a repository that requires no check fails" "$([ "$status" -ne 0 ] && contains 'tommystandards/bare requires no status check' && echo 0 || echo 1)"
-echo '[{"type": "required_status_checks"}]' > "$FIXTURES/repos__tommystandards__bare__rules__branches__main"
+assert "a repository that requires no check at all fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case unreadable_settings
+add_repository hidden 30
+add_issues hidden "[$dashboard]"
+rm "$FIXTURES/graphql__hidden" "$FIXTURES/repos__tommystandards__hidden__rules__branches__main"
 run_check
-assert "a repository that allows auto-merge and requires a check passes" "$status"
+assert "a setting that cannot be read fails" "$([ "$status" -ne 0 ] && contains "auto-merge setting could not be read" && contains "rules for main could not be read" && echo 0 || echo 1)"
+
+new_case unprocessed_settings
+add_repository young 1
+add_repository forked 30 false true
+rm "$FIXTURES/graphql__young" "$FIXTURES/graphql__forked"
+run_check
+assert "a new repository and a fork are not held to auto-merge" "$status"
+
+new_case preset_rule_renames_status
+jq '.packageRules[0].statusCheckNames = {minimumReleaseAge: null}' "$case_dir/default.json" > "$case_dir/default.tmp"
+mv "$case_dir/default.tmp" "$case_dir/default.json"
+run_check
+assert "a preset rule that stops posting review fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 
 new_case preset_renames_no_status
 jq 'del(.statusCheckNames)' "$case_dir/default.json" > "$case_dir/default.tmp"

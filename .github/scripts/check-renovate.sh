@@ -7,7 +7,7 @@
 #   - a repository has no open Dependency Dashboard issue from Renovate, which is how a repository the app
 #     does not cover shows up, a day after it is added;
 #   - the Renovate app is installed on selected repositories instead of all of them;
-#   - a public repository does not allow auto-merge, or requires no status check on its default branch;
+#   - a public repository does not allow auto-merge, or requires no test on its default branch;
 #   - a Renovate pull request has been open more than a day, which means its checks fail or something else holds it. The
 #     check opens an issue in ISSUE_REPOSITORY, if set, naming the pull request and what holds it, and closes that issue
 #     once the pull request is gone.
@@ -125,19 +125,24 @@ check_dashboard() { # <repository> <created within the grace period> <fork> <has
   fi
 }
 
-# GitHub merges an update as soon as its checks pass only where auto-merge is allowed and the default branch requires a
-# check. Elsewhere the update waits for another Renovate run. A private repository can have neither on the free plan.
-check_auto_merge() { # <repository> <private> <default branch>
-  [ "$check_coverage" = true ] && [ "$2" != true ] || return 0
+# GitHub merges an update as soon as its checks pass only where auto-merge is allowed. It waits for required checks
+# only, and Renovate posts `review` itself, so the default branch must require a test as well. A private repository can
+# have neither on the free plan, and Renovate processes neither a fork nor, yet, a new repository.
+check_auto_merge() { # <repository> <created within the grace period> <fork> <private> <default branch>
+  [ "$check_coverage" = true ] && [ "$2" != true ] && [ "$3" != true ] && [ "$4" != true ] || return 0
   local allowed required
   # shellcheck disable=SC2016 # $owner and $name are GraphQL variables
-  if allowed=$(gh api graphql -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { autoMergeAllowed } }' \
-    -f owner="${1%/*}" -f name="${1#*/}" --jq '.data.repository.autoMergeAllowed' 2> /dev/null) && [ "$allowed" = false ]; then
+  if ! allowed=$(gh api graphql -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { autoMergeAllowed } }' \
+    -f owner="${1%/*}" -f name="${1#*/}" --jq '.data.repository.autoMergeAllowed' 2> /dev/null); then
+    report "${1}'s auto-merge setting could not be read. Check the token's access"
+  elif [ "$allowed" != true ]; then
     report "${1} does not allow auto-merge. Turn on \"Allow auto-merge\" in its settings"
   fi
-  if required=$(gh api "repos/${1}/rules/branches/${3}" \
-    --jq '[.[] | select(.type == "required_status_checks")] | length' 2> /dev/null) && [ "$required" = 0 ]; then
-    report "${1} requires no status check on ${3}, so GitHub cannot merge its updates when the checks pass. Add a ruleset"
+  if ! required=$(gh api "repos/${1}/rules/branches/${5}" \
+    --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context != "review")] | length' 2> /dev/null); then
+    report "${1}'s rules for ${5} could not be read. Check the token's access"
+  elif [ "$required" = 0 ]; then
+    report "${1} requires no test on ${5}, so an update can merge untested, or waits for another Renovate run. Require a test in its ruleset"
   fi
 }
 
@@ -263,7 +268,6 @@ jq -e '[.packageRules[] | select(has("minimumReleaseAge"))] as $delays
     }
     and .minimumReleaseAge == "0 days"
     and .vulnerabilityAlerts == {minimumReleaseAge: "0 days"}
-    and .statusCheckNames == {minimumReleaseAge: "review"}
     and ([.. | objects | keys[] | select(IN("minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter", "internalChecksAsSuccess", "stabilityDays"))] | length) == 5' \
   default.json > /dev/null || report "default.json must delay every release from outside the tommystandards organization by 3 days, in one rule, and no tommystandards pin"
 # The org default config extends the preset and can override it, so it must not enable automerge either.
@@ -276,10 +280,12 @@ jq -e --arg preset "$preset" '.extends == [$preset]' org-inherited-config.json >
 # Renovate posts `review` on its own updates so that it can.
 jq -e '. as $top | .platformAutomerge == true and .automergeType == "pr" and .automergeStrategy == "merge-commit"
   and ([.. | objects | keys[] | select(IN("ignoreTests", "requiredStatusChecks", "automergeSchedule", "internalChecksAsSuccess", "stabilityDays", "dependencyDashboardApproval", "prCreation", "prConcurrentLimit", "prHourlyLimit"))] | length == 0)
-  and ([.. | objects | select(. != $top) | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy"))] | length == 0)
+  and ([.. | objects | select(. != $top) | keys[] | select(IN("platformAutomerge", "automergeType", "automergeStrategy", "statusCheckNames", "statusCheckWhen"))] | length == 0)
+  and .statusCheckNames == {minimumReleaseAge: "review"}
+  and (has("statusCheckWhen") | not)
   and ([.. | objects | select(. != $top) | select(has("extends"))] | length == 0)
   and (.extends == ["config:recommended", "helpers:pinGitHubActionDigests"])' \
-  default.json > /dev/null || report "default.json must merge by pull request with GitHub's auto-merge, after the checks, with no merge option in a rule"
+  default.json > /dev/null || report "default.json must merge by pull request with GitHub's auto-merge, after the checks, post \`review\` on every update, with no merge option in a rule"
 jq -e '[.. | objects | (.extends // []) | if type == "string" then [.] else . end | arrays | .[] | select(type == "string" and test("^(default)?:?automerge"; "i"))] | length == 0' \
   default.json > /dev/null || report "default.json must not extend an automerge preset"
 disables_dashboard < default.json && report "default.json turns off the ${dashboard_title}, so every repository would lose it"
@@ -309,7 +315,7 @@ for row in "${repositories[@]}"; do
   count=$((count + 1))
   check_dashboard "$repository" "$recent" "$fork" "$has_issues"
   check_pulls "$repository"
-  check_auto_merge "$repository" "$private" "$default_branch"
+  check_auto_merge "$repository" "$recent" "$fork" "$private" "$default_branch"
   # An empty repository has no tree: gh api exits non-zero with HTTP 409 and the loop moves on.
   files=$(gh api "repos/${repository}/git/trees/HEAD?recursive=1" \
     --jq '.tree[] | select(.type == "blob") | .path' 2> /dev/null || true)
