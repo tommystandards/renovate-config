@@ -138,11 +138,18 @@ assert "the failure leaves out a covered repository" "$(contains 'tommystandards
 new_case lookalikes
 add_repository lookalikes 30
 add_issues lookalikes '[
-  {"number": 2, "title": "Dependency Dashboard", "pull_request": {"url": "x"}},
-  {"number": 3, "title": "Something else"}
+  {"number": 2, "title": "Dependency Dashboard", "pull_request": {"url": "x"}, "user": {"login": "tommystandards-renovate[bot]"}},
+  {"number": 3, "title": "Something else", "user": {"login": "tommystandards-renovate[bot]"}},
+  {"number": 4, "title": "Dependency Dashboard", "user": {"login": "someone"}}
 ]'
 run_check
-assert "a pull request or another issue is not a dashboard" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+assert "a pull request, another issue or a person's issue is not a dashboard" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
+
+new_case own_dashboard
+add_repository own 30
+add_issues own '[{"number": 1, "title": "Dependency Dashboard", "user": {"login": "tommystandards-renovate[bot]"}}]'
+run_check
+assert "a dashboard our own app opened counts" "$status"
 
 new_case archived
 add_repository archived 30 true

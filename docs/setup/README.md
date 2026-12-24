@@ -22,18 +22,28 @@ Then start a run, or wait for the next hour:
 gh workflow run run-renovate.yml -R tommystandards/renovate-config
 ```
 
-`org-inherited-config.json` turns onboarding off and makes a repository's own config optional, so a new repository needs
+Check that the run is green. A dashboard the hosted app opened stays open, so it doesn't show that this app reaches a
+repository. Each organization's `renovate-config` repository must hold `org-inherited-config.json`, as both do, or the run
+fails for that organization. The file turns onboarding off and makes a repository's own config optional, so a new repository needs
 no "Configure Renovate" pull request.
 
 ## When a run fails
 
 GitHub emails whoever last changed the schedule. The log is public, so it shows only a failure to start, such as a
-rejected key. The code in `docker` failing "with exit code" says
-[which kind of error](https://docs.renovatebot.com/self-hosted-configuration/#exitcodeforerrors) a repository hit, and that
-repository's Dependency Dashboard lists its problems.
+rejected key. The exit code in the run's error says
+[which kind of error](https://docs.renovatebot.com/self-hosted-configuration/#exitcodeforerrors) a repository hit. To see which
+repository and why, run the same thing on your own machine, where it changes nothing:
 
-To go back, unsuspend the hosted app in both organizations after `gh workflow disable run-renovate.yml -R
-tommystandards/renovate-config`.
+```sh
+npm ci
+LOG_LEVEL=info RENOVATE_TOKEN=$(gh auth token) RENOVATE_DRY_RUN=full RENOVATE_AUTODISCOVER=true \
+  RENOVATE_AUTODISCOVER_FILTER='tommystandards/*' RENOVATE_INHERIT_CONFIG=true RENOVATE_IGNORE_PR_AUTHOR=true \
+  npx renovate
+```
+
+To go back to the hosted app, run `gh workflow disable run-renovate.yml -R tommystandards/renovate-config`, close the pull
+requests the job left open and delete their branches, then unsuspend the hosted app in both organizations. It opens them
+again as its own.
 
 ## Check that it works
 

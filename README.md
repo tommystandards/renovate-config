@@ -66,7 +66,7 @@ flowchart TB
   `git+https://github.com/tommystandards/<repository>.git@<sha>`. These repositories publish no tags, so Renovate's own
   GitHub Actions support skips a bare sha as unversioned. A `uses:` pin with a comment, such as `# v1`, is left to
   that support. plugin-template's pins of itself stay put: each move would change its head and call for another.
-  Its other pins move once a night, because it and its users would otherwise move each other every hour.
+  Its other pins move only between 3 and 5 am, because it and its users would otherwise move each other every hour.
 - Groups minor, patch, pin and pinDigest updates into one nightly pull request and other digest updates into another, and pins
   GitHub Actions to digests.
 

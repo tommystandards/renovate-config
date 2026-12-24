@@ -24,12 +24,13 @@ that exist today. The hosted app is suspended first, so only one Renovate ever r
   pass. A private one has no auto-merge on the free plan, so the run after that merges it. A pin reached through another
   pin takes one more round. GitHub can start a scheduled run late.
 - **The circle** ([#35](https://github.com/tommystandards/renovate-config/issues/35)). plugin-template and its users move
-  each other's pins, which an hourly run would repeat every hour, so plugin-template's own pins move once a night.
+  each other's pins, which an hourly run would repeat every hour, so plugin-template's own pins move only between 3 and 5 am,
+  which gives them two runs a night in case GitHub drops one.
 - **Pins that move back** ([#34](https://github.com/tommystandards/renovate-config/issues/34)). Each run starts with an
   empty cache, so it cannot read a head from an earlier run.
 - **What shows a failure.** GitHub emails a failed scheduled run to whoever last changed its schedule. The run fails when a
   repository ends in an error. The daily check opens an issue for a pull request open more than a day. Nothing reports a
-  schedule GitHub stops starting.
+  schedule GitHub stops starting, or a repository that loses the app but keeps its old dashboard.
 
 ## Tests, order and rollback
 
@@ -37,6 +38,6 @@ that exist today. The hosted app is suspended first, so only one Renovate ever r
 2. The owner does the [setup steps](../../docs/setup/README.md), suspending the hosted app last. Then this merges and one manual
    run starts.
 3. Accept it when that run is green, merges a waiting private pull request, and the next publisher merge is pinned in time.
-4. To roll back, disable the workflow and unsuspend the hosted app.
+4. To roll back, follow [the setup guide](../../docs/setup/README.md#when-a-run-fails).
 
 Not verified: a run on GitHub with the app's own token, which needs the setup. Read on 24 Dec 2026.

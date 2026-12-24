@@ -11,5 +11,5 @@
 - **Non-goals:** moving a pin within seconds of a merge.
 - **Constraints:** no script of our own, nothing added to each repository, and no private content in a public log.
 - **Done when:** a publisher's merge is pinned in a public repository within about an hour and a half and in a private
-  one within about two and a half; a new repository is covered with no setup; a failed run emails the owner.
+  one within about two and a half, except plugin-template's own pins, which move at night; a new repository is covered with no setup; a failed run emails the owner.
 - **Open question:** none.
