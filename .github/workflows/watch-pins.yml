@@ -1,0 +1,65 @@
+name: Watch Pins
+
+# Each repository that pins tommystandards or tjentic content calls this. On a schedule it asks Renovate to run when a
+# pin waits for it, and fails when a pin or an update stays held. After an update passes, in a private repository, it
+# asks for the run that merges it. docs/watch-pins/README.md shows the caller.
+on:
+  workflow_call:
+    inputs:
+      stall-after-minutes:
+        description: How long a pin or a passing update waits before the run fails
+        type: number
+        default: 120
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Find and move stalled pins
+    # A workflow_run caller asks only after a passing update from this repository.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'renovate/') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two runs ticking at once would each find the box already ticked by the other.
+    concurrency:
+      group: watch-pins
+      cancel-in-progress: false
+    # One job, since each job costs a private repository at least a billed minute.
+    permissions:
+      contents: read # the pins
+      issues: write # the dashboard's checkbox
+      pull-requests: read # a pull request that passes and has not merged
+    steps:
+      - name: Check out the repository
+        if: github.event_name != 'workflow_run'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The scripts at the same commit as this file, whatever the caller pins.
+      - name: Check out the watcher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .watcher
+          persist-credentials: false
+      - name: Look for what holds a pin
+        id: watch
+        if: github.event_name != 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STALL_AFTER_MINUTES: ${{ inputs.stall-after-minutes }}
+        run: .watcher/.github/scripts/watch-pins.sh
+      - name: Ask Renovate to run
+        if: github.event_name == 'workflow_run' || steps.watch.outputs.ask == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .watcher/.github/scripts/ask-renovate.sh
+      - name: Fail while something is held
+        if: ${{ !cancelled() && steps.watch.outputs.stalled == 'true' }}
+        run: exit 1

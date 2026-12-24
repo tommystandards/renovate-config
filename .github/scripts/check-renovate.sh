@@ -8,10 +8,12 @@
 #     does not cover shows up, a day after it is added;
 #   - the Renovate app is installed on selected repositories instead of all of them;
 #   - a public repository does not allow auto-merge, or requires no test on its default branch;
+#   - a public repository pins tommystandards content and has no .github/workflows/watch-pins.yml, so nothing asks
+#     Renovate to run when a pin waits;
 #   - a Renovate pull request has been open more than a day, which means its checks fail or something else holds it. The
 #     check opens an issue in ISSUE_REPOSITORY, if set, naming the pull request and what holds it, and closes that issue
 #     once the pull request is gone.
-# The last four depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
+# The last five depend on the state of the organization rather than on a change, so CHECK_COVERAGE=false leaves
 # them out, for a run that gates a change. They run by default.
 # ISSUE_REPOSITORY is for the workflow's own token: the check finds its issues by that token's author, so a run by hand
 # leaves it unset.
@@ -27,6 +29,7 @@ config_paths='^(renovate\.json5?|\.renovaterc(\.json5?)?|\.github/renovate\.json
 dashboard_title="Dependency Dashboard"
 dashboard_author="renovate[bot]"
 dashboard_author_query="renovate%5Bbot%5D"
+watcher=.github/workflows/watch-pins.yml
 installations_url="https://github.com/organizations/${organization}/settings/installations"
 # Renovate opens a repository's dashboard a run or two after the repository is added, so a new repository gets
 # two days before it must have one.
@@ -143,6 +146,20 @@ check_auto_merge() { # <repository> <created within the grace period> <fork> <pr
     report "${1}'s rules for ${5} could not be read. Check the token's access"
   elif [ -z "$required" ]; then
     report "${1} requires no test on ${5}, so an update can merge untested, or waits for another Renovate run. Require a test in its ruleset"
+  fi
+}
+
+# The dashboard lists each pin Renovate found, as `owner/repository <sha>` or a clone address and a sha. A repository
+# with such a pin needs the watcher: without it a pin waits for Renovate's own next run, which can be hours away.
+check_watcher() { # <repository> <file paths>
+  [ "$check_coverage" = true ] || return 0
+  ! grep -qx "$watcher" <<< "$2" || return 0
+  local body
+  if ! body=$(gh api --paginate "repos/${1}/issues?state=open&creator=${dashboard_author_query}&per_page=100" \
+    --jq ".[] | select(.title == \"${dashboard_title}\" and (has(\"pull_request\") | not)) | .body // empty"); then
+    report "${1}'s ${dashboard_title} could not be read, so whether it needs ${watcher} is unknown"
+  elif grep -qE "\`(https://github\\.com/)?${organization}/[^ \`]+ [0-9a-f]{40}\`" <<< "$body"; then
+    report "${1} pins ${organization} content and has no ${watcher}, so nothing asks Renovate to run when a pin waits. Add it, as docs/watch-pins/README.md shows"
   fi
 }
 
@@ -319,6 +336,7 @@ for row in "${repositories[@]}"; do
   # An empty repository has no tree: gh api exits non-zero with HTTP 409 and the loop moves on.
   files=$(gh api "repos/${repository}/git/trees/HEAD?recursive=1" \
     --jq '.tree[] | select(.type == "blob") | .path' 2> /dev/null || true)
+  [ "$recent" = true ] || [ "$fork" = true ] || [ "$private" = true ] || check_watcher "$repository" "$files"
   for path in $(grep -E "$config_paths" <<< "$files" || true); do
     content=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/${repository}/contents/${path}")
     case "$path" in

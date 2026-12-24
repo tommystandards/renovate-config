@@ -197,6 +197,25 @@ run_check
 assert "a repository with issues turned off fails" "$([ "$status" -ne 0 ] && echo 0 || echo 1)"
 assert "the failure says issues are off" "$(contains 'tommystandards/noissues has issues turned off' && echo 0 || echo 1)"
 
+pinned_dashboard=$(jq -n --arg body "- \`https://github.com/tommystandards/agent.git $(printf 'a%.0s' {1..40})\`" \
+  '{number: 1, title: "Dependency Dashboard", user: {login: "renovate[bot]"}, body: $body}')
+
+new_case unwatched
+add_repository pins 30
+add_issues pins "[$pinned_dashboard]"
+run_check
+assert "a public repository with a pin and no watcher fails" \
+  "$([ "$status" -ne 0 ] && contains 'tommystandards/pins pins tommystandards content and has no .github/workflows/watch-pins.yml' && echo 0 || echo 1)"
+CHECK_COVERAGE=false run_check
+assert "a run that gates a change leaves the watcher out" "$status"
+
+new_case watched
+add_repository pins 30
+add_issues pins "[$pinned_dashboard]"
+echo '{"tree": [{"type": "blob", "path": ".github/workflows/watch-pins.yml"}]}' > "$FIXTURES/repos__tommystandards__pins__git__trees__HEAD"
+run_check
+assert "a repository with a pin and a watcher passes" "$status"
+
 new_case selected
 installation selected
 run_check

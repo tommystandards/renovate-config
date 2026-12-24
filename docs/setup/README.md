@@ -38,8 +38,13 @@ a change to the file, then wait a minute.
 
 On the free plan a private repository has no auto-merge, so a passing update waits for Renovate's next run. In every
 private repository, new, existing or newly made private,
-[ask Renovate to run when an update passes](https://github.com/tommystandards/github/blob/main/docs/renovate/README.md).
-The daily check cannot see private repositories, so nothing reports one that skipped this.
+[watch its pins with the private caller](../watch-pins/README.md#a-private-repository), which also asks Renovate to run when
+an update passes. The daily check cannot see private repositories, so nothing reports one that skipped this.
+
+## A repository with pins
+
+Every repository that pins `tommystandards` content [watches its pins](../watch-pins/README.md), so that none waits for
+Renovate's own next run. The daily check fails for a public one that does not.
 
 ## Check the repositories
 
@@ -57,6 +62,8 @@ repository, when:
   installations. The workflow's own token cannot, so it skips this part and says so in its log; run the script with
   an owner's token to include it;
 - a public repository does not allow auto-merge, or requires no test on its default branch;
+- a public repository's dashboard lists a `tommystandards` pin and it has no
+  [`watch-pins.yml`](../watch-pins/README.md);
 - a Renovate pull request has been open more than a day. The check opens an issue in this repository for it, titled
   "Renovate pull request OWNER/REPO#N is stuck", naming the checks that hold it, and closes the issue once the pull
   request is closed or merged. The scheduled and manual runs need `issues: write`, which the workflow grants;

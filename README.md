@@ -11,11 +11,13 @@ flowchart TB
     subgraph Config[renovate-config]
         Inherited[org-inherited-config.json]:::inside -->|2 extends| Preset[default.json]:::inside
         Check[daily check]:::inside
+        Watcher[pin watcher]:::inside
     end
     App -->|3 reads the org default| Inherited
     App -->|4 opens updates, which GitHub merges| Repos[tommystandards repositories]:::outside
     App -->|5 looks up each publisher head| Publishers[Publisher repositories]:::outside
     Check -->|6 reads each repository's Renovate config and dashboard| Repos
+    Watcher -->|7 asks Renovate to run when a pin waits, on each repository's schedule| App
     classDef inside fill:#1F6FEB,stroke:#0B3D91,color:#FFFFFF
     classDef outside fill:#F2CC60,stroke:#9A6700,color:#1F2328
 ```
@@ -27,7 +29,8 @@ flowchart TB
 | 3 | The app reads `org-inherited-config.json` from this repository at the start of each run. |
 | 4 | For each repository it opens one pull request per group and turns on GitHub's auto-merge, whatever the update type. |
 | 5 | For a `tommystandards` pin, in a marketplace file, a workflow or an `action.yml`, it looks up the head of the pinned repository's default branch. |
-| 6 | A daily workflow, which a pull request here runs without the organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a public repository does not allow auto-merge or requires no test, when a Renovate pull request has been open more than a day, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval or a limit. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
+| 6 | A daily workflow, which a pull request here runs without the organization checks, fails when a repository has no open "Dependency Dashboard" issue from Renovate, when the app is not installed on all repositories, when a public repository does not allow auto-merge or requires no test, when a Renovate pull request has been open more than a day, or when a public repository pins `tommystandards` content and has no pin watcher, or when a repository's own Renovate config extends anything but the preset, turns automerge on or off, turns the dashboard off, sets a release delay option, holds updates for approval or a limit. For a pull request open more than a day it also opens an issue here, naming the pull request and the checks that hold it, and closes the issue once the pull request is gone. |
+| 7 | Each repository that pins `tommystandards` content calls the [pin watcher](docs/watch-pins/README.md) on a schedule. It asks Renovate to run when a publisher has merged something the repository doesn't have, and fails when a pin or a passing update stays held. |
 
 ## What the preset does
 
