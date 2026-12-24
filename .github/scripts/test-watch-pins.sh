@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test watch-pins.sh and ask-renovate.sh against local repositories standing in for GitHub and a fake gh, so no network or token is needed.
-# Needs git and jq. Run it from anywhere.
+# Needs git, jq and python3 3.11 or later. Run it from anywhere.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -14,7 +14,14 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
 cat > "$scratch/bin/gh" << 'FAKE'
 #!/usr/bin/env bash
-if [ "$1 $2" = 'pr list' ]; then cat "$FIXTURES/pulls"; exit 0; fi
+# Only the fields asked for, and never commits, which GitHub refuses to list for 100 pull requests.
+if [ "$1 $2" = 'pr list' ]; then
+  while [ "$1" != --json ]; do shift; done
+  fields=$2
+  [[ ",$fields," != *,commits,* ]] || { echo 'GraphQL: exceeds the maximum limit of 500,000' >&2; exit 1; }
+  jq --arg fields "$fields" '[.[] | with_entries(select(.key as $key | $fields | split(",") | index($key)))]' "$FIXTURES/pulls"
+  exit 0
+fi
 [ "$1" = api ] || exit 2
 shift
 endpoint='' filter='.' method=GET
@@ -85,13 +92,16 @@ file() { # <path> <content>
 }
 
 pull() { # <author> <branch> <minutes ago> <merge state> [from a fork] [minutes since its last commit]
+  local head
+  head="head$(jq length "$FIXTURES/pulls")"
   jq --arg author "$1" --arg branch "$2" --arg created "$(iso "$3")" --arg state "$4" --argjson fork "${5:-false}" \
-    --arg pushed "$(iso "${6:-$3}")" \
+    --arg head "$head" \
     '. + [{url: ("https://github.com/o/r/pull/" + (length + 1 | tostring)), author: {login: $author},
-      headRefName: $branch, createdAt: $created, mergeStateStatus: $state, isCrossRepository: $fork,
-      commits: [{committedDate: $pushed}]}]' \
+      headRefName: $branch, headRefOid: $head, createdAt: $created, mergeStateStatus: $state, isCrossRepository: $fork}]' \
     "$FIXTURES/pulls" > "$FIXTURES/pulls.tmp"
   mv "$FIXTURES/pulls.tmp" "$FIXTURES/pulls"
+  jq -n --arg date "$(iso "${6:-$3}")" '{commit: {committer: {date: $date}}}' \
+    > "$FIXTURES/repos__tommystandards__project__commits__$head"
 }
 
 run() { # [repository]
@@ -188,7 +198,19 @@ run tjentic/project
 assert "each pin Renovate moves is read" "$(for target in tommystandards/market tommystandards/source tjentic/tool tommystandards/first tommystandards/script tommystandards/library tommystandards/table; do says "$target: pinned" || exit 1; done; echo $?)"
 assert "a commented pin, another owner's and one in a tests folder are left" "$(! says commented && ! says other/plugin && ! says fixture; echo $?)"
 run
-assert "a tommystandards repository's tjentic pin is left to its preset" "$(! says tjentic/tool; echo $?)"
+assert "a tommystandards repository's tjentic pin is left to its preset" \
+  "$(says 'tommystandards/market: pinned' && ! says tjentic/tool; echo $?)"
+
+new_case template
+pin=$(publish tommystandards/tool 500)
+publish tommystandards/tool 5 > /dev/null
+file a/pyproject.toml 'name = {{ name }}'
+file b/pyproject.toml "[tool.uv.sources]
+tool = { git = \"https://github.com/tommystandards/tool\", rev = \"$pin\" }"
+file c/pyproject.toml 'name = {{ name }}'
+run
+assert "a pyproject that is not TOML is warned about and the rest is still read" \
+  "$(result true false && says '::warning::a/pyproject.toml is not TOML' && says 'tommystandards/tool: pinned'; echo $?)"
 
 new_case own-pins
 pin=$(publish tommystandards/plugin-template 500)

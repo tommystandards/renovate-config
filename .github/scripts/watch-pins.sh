@@ -37,8 +37,13 @@ uv_sources() { # <path>
   python3 -I - "$1" << 'PYTHON'
 import sys, tomllib
 
-with open(sys.argv[1], "rb") as file:
-    sources = tomllib.load(file).get("tool", {}).get("uv", {}).get("sources", {})
+try:
+    with open(sys.argv[1], "rb") as file:
+        sources = tomllib.load(file).get("tool", {}).get("uv", {}).get("sources", {})
+except ValueError as error:
+    # A template with placeholders. Renovate reads no pin from it either.
+    print(f"::warning::{sys.argv[1]} is not TOML, so no pin is read from it: {error}", file=sys.stderr)
+    sys.exit(0)
 for source in sources.values():
     for one in source if isinstance(source, list) else [source]:
         if "git" in one and "rev" in one:
@@ -109,7 +114,7 @@ check_pin() { # <owner/repository> <pinned commit>
 
 renovate_pulls() {
   gh pr list --repo "$repository" --state open --limit 100 \
-    --json url,author,headRefName,isCrossRepository,createdAt,mergeStateStatus,commits \
+    --json url,author,headRefName,headRefOid,isCrossRepository,createdAt,mergeStateStatus \
     | jq -c '[.[] | select(.author.login == "app/renovate" and (.isCrossRepository | not))]'
 }
 
@@ -122,11 +127,12 @@ check_pulls() {
     sleep "${UNKNOWN_RETRY_SECONDS:-10}"
     pulls=$(renovate_pulls)
   fi
-  if jq -e --argjson since "$((now - settle_after))" 'any(.[];
-    (.headRefName | test("^renovate/.*-publisher-pins$"))
-    and (.commits | last | .committedDate | fromdateiso8601) > $since)' <<< "$pulls" > /dev/null; then
-    pin_pull_checking=true
-  fi
+  # Asked one pull request at a time: GitHub refuses a listing that carries every commit of every one.
+  local head pushed
+  for head in $(jq -r '.[] | select(.headRefName | test("^renovate/.*-publisher-pins$")) | .headRefOid' <<< "$pulls"); do
+    pushed=$(gh api "repos/${repository}/commits/${head}" --jq '.commit.committer.date | fromdateiso8601')
+    ((now - pushed > settle_after)) || pin_pull_checking=true
+  done
   while IFS=$'\t' read -r url state created; do
     [ -n "$url" ] || continue
     ((now - created > settle_after)) || continue
@@ -138,14 +144,15 @@ check_pulls() {
     | [.url, .mergeStateStatus, (.createdAt | fromdateiso8601)] | @tsv' <<< "$pulls")
 }
 
-found=$(pins)
+# To a file, not $(...), which would carry on past a file that could not be read.
+pins > "$scratch/pins"
 # Read on fd 3, so that nothing in the loop consumes the list.
 while read -r target pin <&3; do
   [ -n "$target" ] || continue
   # default.json leaves plugin-template's pins of itself where they are.
   [ "$repository" != tommystandards/plugin-template ] || [ "$target" != "$repository" ] || continue
   check_pin "$target" "$pin"
-done 3<<< "$found"
+done 3< "$scratch/pins"
 check_pulls
 
 # A pin pull request just pushed is left to run its checks. One that has had time to, and is still open, gets the run

@@ -203,6 +203,7 @@ pinned_dashboard=$(jq -n --arg body "- \`https://github.com/tommystandards/agent
 new_case unwatched
 add_repository pins 30
 add_issues pins "[$pinned_dashboard]"
+echo '{"tree": [{"type": "blob", "path": "README.md"}]}' > "$FIXTURES/repos__tommystandards__pins__git__trees__HEAD"
 run_check
 assert "a public repository with a pin and no watcher fails" \
   "$([ "$status" -ne 0 ] && contains 'tommystandards/pins pins tommystandards content and has no .github/workflows/watch-pins.yml' && echo 0 || echo 1)"
