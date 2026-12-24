@@ -39,7 +39,8 @@ if [ "$method" != GET ]; then
   exit 0
 fi
 file="$FIXTURES/$(sed 's|?.*||; s|/|__|g' <<< "$endpoint")"
-[ -f "$file" ] || { echo "gh: Not Found (HTTP 404): $endpoint" >&2; exit 1; }
+# As gh does, an HTTP error writes its body to stdout.
+[ -f "$file" ] || { echo '{"message": "Not Found"}'; echo "gh: Not Found (HTTP 404): $endpoint" >&2; exit 1; }
 if [[ $endpoint == */contents/* ]]; then cat "$file"; else jq -r "$filter" "$file"; fi
 FAKE
 chmod +x "$scratch/bin/gh"
@@ -209,6 +210,13 @@ assert "a public repository with a pin and no watcher fails" \
   "$([ "$status" -ne 0 ] && contains 'tommystandards/pins pins tommystandards content and has no .github/workflows/watch-pins.yml' && echo 0 || echo 1)"
 CHECK_COVERAGE=false run_check
 assert "a run that gates a change leaves the watcher out" "$status"
+
+new_case unlisted_files
+add_repository pins 30
+add_issues pins "[$pinned_dashboard]"
+run_check
+assert "files that can't be listed are not taken for a missing watcher" \
+  "$([ "$status" -ne 0 ] && contains "tommystandards/pins's files could not be listed" && ! contains 'and has no .github/workflows' && echo 0 || echo 1)"
 
 new_case watched
 add_repository pins 30

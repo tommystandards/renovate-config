@@ -55,8 +55,13 @@ PYTHON
 pins_in() { # <path>
   case "/$1" in
     */.claude-plugin/marketplace.json | */.agents/plugins/marketplace.json)
-      jq -r '.plugins[]?.source | objects | select(.sha) | "\(.url // .repo) \(.sha)"' "$1" \
-        | sed -nE "s#^(https://github\.com/)?$owners/($name) ($sha)\$#\2/\3 \4#p"
+      local sources
+      # A template with placeholders, or a manifest of another shape, is no reason to leave every other pin unwatched.
+      if ! sources=$(jq -r '.plugins[]?.source | objects | select(.sha) | "\(.url // .repo) \(.sha)"' "$1"); then
+        echo "::warning::$1 can't be read as a marketplace, so no pin is read from it" >&2
+        return 0
+      fi
+      sed -nE "s#^(https://github\.com/)?$owners/($name) ($sha)\$#\2/\3 \4#p" <<< "$sources"
       ;;
     */.github/workflows/*.yml | */.github/workflows/*.yaml | */action.yml | */action.yaml)
       # A `uses:` pin with a comment is left to Renovate's github-actions manager, which skips these repositories'

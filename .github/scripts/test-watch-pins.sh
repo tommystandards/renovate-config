@@ -212,6 +212,16 @@ run
 assert "a pyproject that is not TOML is warned about and the rest is still read" \
   "$(result true false && says '::warning::a/pyproject.toml is not TOML' && says 'tommystandards/tool: pinned'; echo $?)"
 
+new_case broken-manifest
+pin=$(publish tommystandards/tool 500)
+publish tommystandards/tool 5 > /dev/null
+file a/.claude-plugin/marketplace.json '{{ template }}'
+file b/.claude-plugin/marketplace.json '{"plugins": ["not an entry"]}'
+file .github/workflows/ci.yml "$(uses tommystandards/tool "$pin")"
+run
+assert "a marketplace that can't be read is warned about and the rest is still read" \
+  "$(result true false && says "::warning::a/.claude-plugin/marketplace.json can't be read" && says 'tommystandards/tool: pinned'; echo $?)"
+
 new_case own-pins
 pin=$(publish tommystandards/plugin-template 500)
 publish tommystandards/plugin-template 180 > /dev/null

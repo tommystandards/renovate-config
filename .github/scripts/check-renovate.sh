@@ -339,8 +339,9 @@ for row in "${repositories[@]}"; do
   check_pulls "$repository"
   check_auto_merge "$repository" "$recent" "$fork" "$private" "$default_branch"
   # An empty repository has no tree: gh api exits non-zero with HTTP 409 and the loop moves on.
+  # gh writes an error's body to stdout, so a failed read must leave the list empty, not holding that body.
   files=$(gh api "repos/${repository}/git/trees/HEAD?recursive=1" \
-    --jq '.tree[] | select(.type == "blob") | .path' 2> /dev/null || true)
+    --jq '.tree[] | select(.type == "blob") | .path' 2> /dev/null) || files=''
   [ "$recent" = true ] || [ "$fork" = true ] || [ "$private" = true ] || check_watcher "$repository" "$files"
   for path in $(grep -E "$config_paths" <<< "$files" || true); do
     content=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/${repository}/contents/${path}")
