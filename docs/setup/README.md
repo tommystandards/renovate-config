@@ -1,29 +1,44 @@
-# Set up the Renovate app
+# Set up the Renovate job
 
-An org owner does this once, in the browser. Nothing here can be scripted from the repository: installing a
-GitHub App and choosing its repositories is an owner action.
+An org owner does this once, in the browser. The [hourly job](../../.github/workflows/run-renovate.yml) then keeps every
+repository of `tommystandards` and `tjentic` current, a new one included.
 
-1. Open <https://github.com/apps/renovate> and choose **Install** (or **Configure**, if the app is already
-   on your account).
-2. Choose the `tommystandards` organization, then **All repositories**, so a new repository is covered at once. If you
-   choose selected repositories instead, include `renovate-config`: the app reads the org default config from it.
-   The daily check below fails for any public repository the app then misses.
-3. Confirm. The app signs in to the Mend developer portal at <https://developer.mend.io/github/tommystandards>, where
-   each repository's run log is.
+1. Open [this filled-in form](https://github.com/organizations/tommystandards/settings/apps/new?name=tommystandards-renovate&url=https%3A%2F%2Fgithub.com%2Ftommystandards%2Frenovate-config&public=true&webhook_active=false&checks=read&contents=write&issues=write&pull_requests=write&statuses=write&vulnerability_alerts=read&workflows=write)
+   and choose **Create GitHub App**. It sets the name, "Any account", no webhook and these repository permissions: read
+   and write for Commit statuses, Contents, Issues, Pull requests and Workflows, and read-only for Checks and Dependabot
+   alerts. Keep the name: the daily check looks for it.
+2. On the app's page, copy the **Client ID**, then choose **Generate a private key**. A `.pem` file downloads.
+3. Choose **Install App** on the left. Install it on `tommystandards`, then on `tjentic`, each with **All repositories**.
+4. Open [a new environment](https://github.com/tommystandards/renovate-config/settings/environments/new) and name it
+   `renovate`. Under **Deployment branches and tags** choose **Selected branches and tags** and add `main`. Add the secret
+   `RENOVATE_PRIVATE_KEY`, holding the whole `.pem` file, and the variable `RENOVATE_CLIENT_ID`. Delete the file.
+5. Suspend the hosted app, so two Renovates never push to the same branches: open **Renovate** in the installed apps of
+   [tommystandards](https://github.com/organizations/tommystandards/settings/installations) and
+   [tjentic](https://github.com/organizations/tjentic/settings/installations), and choose **Suspend**.
 
-The org default config is `org-inherited-config.json` in `tommystandards/renovate-config`. It turns onboarding off and makes
-a repository's own config optional, so a new repository needs no "Configure Renovate" pull request. Mend's hosted
-app reads it from the organization's `renovate-config` repository, so there is nothing to enter in the portal, but
-it turns the org default config on only after it sees a commit to that file. A commit made before the app covered
-`renovate-config` does not count. After installing the app, or adding `renovate-config` to its repositories, merge
-a change to the file, then wait a minute.
+Then start a run, or wait for the next hour:
+
+```sh
+gh workflow run run-renovate.yml -R tommystandards/renovate-config
+```
+
+`org-inherited-config.json` turns onboarding off and makes a repository's own config optional, so a new repository needs
+no "Configure Renovate" pull request.
+
+## When a run fails
+
+GitHub emails whoever last changed the schedule. The log is public, so it shows only a failure to start, such as a
+rejected key. The code in `docker` failing "with exit code" says
+[which kind of error](https://docs.renovatebot.com/self-hosted-configuration/#exitcodeforerrors) a repository hit, and that
+repository's Dependency Dashboard lists its problems.
+
+To go back, unsuspend the hosted app in both organizations after `gh workflow disable run-renovate.yml -R
+tommystandards/renovate-config`.
 
 ## Check that it works
 
-- Every repository the app covers has an open "Dependency Dashboard" issue from `renovate[bot]`. A repository
-  without one is outside the app's repository selection, and none of its pins move: go back to step 2.
-- In <https://developer.mend.io/github/tommystandards>, open a repository's latest run. It shows the inherited config
-  and no onboarding pull request.
+- Every repository the app covers has an open "Dependency Dashboard" issue. A repository without one is outside the
+  app's repository selection, and none of its pins move: go back to step 3.
 - `tommystandards/tommystandards` gets one pull request, "Update tommystandards publisher pins", whenever a publisher's default branch
   moves. GitHub merges it when the checks pass.
 - Every pull request merges itself once its required checks pass: minor, patch, pin and pinDigest updates, digest and
@@ -36,10 +51,8 @@ a change to the file, then wait a minute.
 
 ## A private repository
 
-On the free plan a private repository has no auto-merge, so a passing update waits for Renovate's next run. In every
-private repository, new, existing or newly made private,
-[ask Renovate to run when an update passes](https://github.com/tommystandards/github/blob/main/docs/renovate/README.md).
-The daily check cannot see private repositories, so nothing reports one that skipped this.
+On the free plan a private repository has no auto-merge, so the next hourly run merges a passing update. It needs no
+setup. The daily check cannot see private repositories, so it reports nothing about them.
 
 ## Check the repositories
 
@@ -49,7 +62,7 @@ the organization, dashboard coverage, the installation and stuck pull requests, 
 the app has not reached yet fails the daily run and does not block a pull request here. It fails, and names each
 repository, when:
 
-- a repository has no open "Dependency Dashboard" issue opened by `renovate[bot]`. Renovate opens one in every
+- a repository has no open "Dependency Dashboard" issue opened by Renovate. Renovate opens one in every
   repository it covers, so a missing one means the app cannot reach the repository, usually because it was
   installed on selected repositories. The fix is at
   <https://github.com/organizations/tommystandards/settings/installations>: choose **All repositories**;

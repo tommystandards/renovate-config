@@ -64,7 +64,7 @@ new_case() { # <name>: an empty org with the app installed on all repositories
 
 installation() { # <repository_selection>
   jq -n --arg selection "$1" \
-    '{installations: [{app_slug: "other", repository_selection: "selected"}, {app_slug: "renovate", repository_selection: $selection}]}' \
+    '{installations: [{app_slug: "other", repository_selection: "selected"}, {app_slug: "tommystandards-renovate", repository_selection: $selection}]}' \
     > "$FIXTURES/orgs__tommystandards__installations"
 }
 
@@ -94,7 +94,7 @@ add_issues() { # <name> <issues JSON array>
 add_renovate_pull() { # <repository> <number> <days ago> <sha>
   local file="$FIXTURES/repos__tommystandards__$1__pulls"
   jq --argjson number "$2" --arg created "$(timestamp "$3")" --arg sha "$4" --arg repository "$1" \
-    '. + [{number: $number, html_url: ("https://github.com/tommystandards/" + $repository + "/pull/" + ($number | tostring)), user: {login: "renovate[bot]"}, created_at: $created, head: {sha: $sha}}]' \
+    '. + [{number: $number, html_url: ("https://github.com/tommystandards/" + $repository + "/pull/" + ($number | tostring)), user: {login: "tommystandards-renovate[bot]"}, created_at: $created, head: {sha: $sha}}]' \
     "$file" > "$file.tmp"
   mv "$file.tmp" "$file"
 }

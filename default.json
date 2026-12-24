@@ -89,6 +89,12 @@
       "schedule": ["at any time"]
     },
     {
+      "description": "plugin-template and the repositories that pin it update each other in a circle, so its own pins move once a night: hourly, every repository would get a pull request an hour for no real change",
+      "matchRepositories": ["tommystandards/plugin-template"],
+      "matchDatasources": ["git-refs"],
+      "schedule": ["* 3 * * *"]
+    },
+    {
       "description": "plugin-template pins itself: each move would change its head and call for another, so its own pins stay put",
       "matchRepositories": ["tommystandards/plugin-template"],
       "matchPackageNames": ["https://github.com/tommystandards/plugin-template.git"],
