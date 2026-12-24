@@ -71,7 +71,7 @@
       "groupName": "non-major dependencies"
     },
     {
-      "description": "A digest update of anything but a tommystandards pin, such as a moved tag or a third-party git pin, gets its own group, so one that fails the checks holds nothing else back",
+      "description": "A digest update of anything but a tommystandards or tjentic pin, such as a moved tag or a third-party git pin, gets its own group, so one that fails the checks holds nothing else back",
       "matchUpdateTypes": ["digest"],
       "groupName": "digest updates"
     },
@@ -82,9 +82,9 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
-      "description": "Every tommystandards pin, of a plugin, action, reusable workflow or tool, moves together whenever its repository's head changes",
+      "description": "Every tommystandards pin, of a plugin, action, reusable workflow or tool, and every tjentic plugin pin, which a marketplace lists beside them, moves together whenever its repository's head changes",
       "matchDatasources": ["git-refs"],
-      "matchPackageNames": ["https://github.com/tommystandards/**"],
+      "matchPackageNames": ["https://github.com/tjentic/**", "https://github.com/tommystandards/**"],
       "groupName": "tommystandards publisher pins",
       "schedule": ["at any time"]
     },

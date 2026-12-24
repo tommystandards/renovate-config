@@ -55,7 +55,8 @@ flowchart TB
   back for good, which a dry run showed for a Docker tag. A 0.x minor release counts as minor, so it merges too, once
   the checks pass. The delay covers only the updates Renovate proposes, not a transitive version a package manager
   resolves while it rewrites a lock file: a package manager's own release-age setting would be needed for that.
-- Moves every plugin pin whose repository is in the `tommystandards` organization as one group, at any time. A pin is a
+- Moves every plugin pin whose repository is in the `tommystandards` or `tjentic` organization as one group, the
+  `tommystandards` pins below, at any time, because a marketplace lists `tjentic`'s plugins beside its own. A pin is a
   `url`, `git-subdir` or `github` source in a marketplace file, with a full `sha`, such as `agent` in
   `https://github.com/tommystandards/agent.git`. The pin follows the head of the repository's default branch.
   A source with a `ref` is out of scope: the `sha` would leave the ref behind.
