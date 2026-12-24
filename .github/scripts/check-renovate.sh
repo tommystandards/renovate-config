@@ -25,8 +25,9 @@ organization=tommystandards
 preset="github>${organization}/renovate-config"
 config_paths='^(renovate\.json5?|\.renovaterc(\.json5?)?|\.github/renovate\.json5?|\.gitlab/renovate\.json5?|package\.json)$'
 dashboard_title="Dependency Dashboard"
-dashboard_author="renovate[bot]"
-dashboard_author_query="renovate%5Bbot%5D"
+app="tommystandards-renovate"
+# The hosted app opened the older dashboards and pull requests, which ours keeps up to date.
+opened_by_renovate="(.user.login | IN(\"${app}[bot]\", \"renovate[bot]\"))"
 installations_url="https://github.com/organizations/${organization}/settings/installations"
 # Renovate opens a repository's dashboard a run or two after the repository is added, so a new repository gets
 # two days before it must have one.
@@ -102,8 +103,8 @@ check_config() { # <source> <config JSON>
 
 # The number of open issues in a repository that the Renovate bot opened as the dashboard.
 dashboards_in() { # <repository>
-  gh api --paginate "repos/${1}/issues?state=open&creator=${dashboard_author_query}&per_page=100" \
-    --jq ".[] | select(.title == \"${dashboard_title}\" and (has(\"pull_request\") | not)) | .number" | wc -l
+  gh api --paginate "repos/${1}/issues?state=open&per_page=100" \
+    --jq ".[] | select(.title == \"${dashboard_title}\" and ${opened_by_renovate} and (has(\"pull_request\") | not)) | .number" | wc -l
 }
 
 check_dashboard() { # <repository> <created within the grace period> <fork> <has_issues>
@@ -121,7 +122,7 @@ check_dashboard() { # <repository> <created within the grace period> <fork> <has
   if [ "$has_issues" != true ]; then
     report "${repository} has issues turned off, so Renovate cannot open its ${dashboard_title}. Turn issues on in the repository's settings"
   elif [ "$(dashboards_in "$repository")" -eq 0 ]; then
-    report "${repository} has no open ${dashboard_title} issue from ${dashboard_author}, so Renovate is not covering it. Check the app's repository access at ${installations_url}"
+    report "${repository} has no open ${dashboard_title} issue from Renovate, so Renovate is not covering it. Check the app's repository access at ${installations_url}"
   fi
 }
 
@@ -149,7 +150,7 @@ check_auto_merge() { # <repository> <created within the grace period> <fork> <pr
 # Tab-separated number, URL and head commit of each Renovate pull request open longer than stuck_after_days.
 stuck_pulls_in() { # <repository>
   gh api --paginate "repos/${1}/pulls?state=open&per_page=100" \
-    --jq ".[] | select(.user.login == \"${dashboard_author}\" and ((.created_at | fromdateiso8601) < now - ${stuck_after_days} * 86400)) | [.number, .html_url, .head.sha] | @tsv"
+    --jq ".[] | select(${opened_by_renovate} and ((.created_at | fromdateiso8601) < now - ${stuck_after_days} * 86400)) | [.number, .html_url, .head.sha] | @tsv"
 }
 
 # What holds a pull request: the checks and statuses on its head that have failed, or have not finished.
@@ -232,14 +233,14 @@ check_pulls() { # <repository>
 check_installation() {
   local selection
   if ! selection=$(gh api "orgs/${organization}/installations" \
-    --jq '.installations[] | select(.app_slug == "renovate") | .repository_selection' 2> /dev/null); then
+    --jq '.installations[] | select(.app_slug == "'"$app"'") | .repository_selection' 2> /dev/null); then
     echo "::notice::Skipped the Renovate app's repository selection: this token cannot read the organization's installations."
     return
   fi
   if [ -z "$selection" ]; then
-    report "The Renovate app is not installed on ${organization}. Install it on All repositories at ${installations_url}"
+    report "The ${app} app is not installed on ${organization}. Install it on All repositories at ${installations_url}"
   elif [ "$selection" != all ]; then
-    report "The Renovate app is installed on ${selection} repositories, not all of them. Choose All repositories at ${installations_url}"
+    report "The ${app} app is installed on ${selection} repositories, not all of them. Choose All repositories at ${installations_url}"
   fi
 }
 

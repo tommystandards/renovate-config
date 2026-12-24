@@ -1,0 +1,5 @@
+rules:
+  github-app:
+    ignore:
+      # Renovate updates every repository, so a list here would leave out each new one.
+      - run-renovate.yml

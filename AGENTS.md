@@ -3,7 +3,9 @@
 The tommystandards organization's shared Renovate configuration. `default.json` is the preset every repository inherits,
 and `org-inherited-config.json` is the org default config that applies it. Read the [README](README.md) first.
 
-- Use no GitHub App of our own and no bot identity. The hosted Mend Renovate app is the only automation identity.
+- Renovate runs from `run-renovate.yml` as our own GitHub App, for both organizations. Only that job uses the app. Never
+  run the hosted Mend app beside it: both would push to the same branches.
+  Why: [the design](designs/hourly-renovate/design.md).
 - Keep GitHub merging each update the moment its checks pass: `platformAutomerge` on, and Renovate posting the required
   `review` status itself through `statusCheckNames`, which needs a wait above zero on every update. Each public repository allows auto-merge and requires its tests, not only `review`, since GitHub merges without
   waiting for a check it does not require. Here `main` requires `Renovate automerge`, `Renovate config validator`,
