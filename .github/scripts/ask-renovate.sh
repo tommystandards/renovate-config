@@ -24,7 +24,11 @@ swap() { # <from> <to>
 
 # A box still ticked belongs to a run that may already have read what changed, so tick it afresh.
 swap "$asked" "$waiting" || true
-swap "$waiting" "$asked" || {
-  echo "::error::The dashboard has no run-again box to tick"
-  exit 1
-}
+if ! swap "$waiting" "$asked"; then
+  # Another run may have ticked it just now, which asks the same thing.
+  body=$(gh api "repos/${repository}/issues/${number}" --jq .body)
+  [[ $body == *"$asked"* ]] || {
+    echo "::error::The dashboard has no run-again box to tick"
+    exit 1
+  }
+fi

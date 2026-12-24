@@ -158,7 +158,12 @@ check_watcher() { # <repository> <file paths>
   if ! body=$(gh api --paginate "repos/${1}/issues?state=open&creator=${dashboard_author_query}&per_page=100" \
     --jq ".[] | select(.title == \"${dashboard_title}\" and (has(\"pull_request\") | not)) | .body // empty"); then
     report "${1}'s ${dashboard_title} could not be read, so whether it needs ${watcher} is unknown"
-  elif grep -qE "\`(https://github\\.com/)?${organization}/[^ \`]+ [0-9a-f]{40}\`" <<< "$body"; then
+  elif ! grep -qE "\`(https://github\\.com/)?${organization}/[^ \`]+ [0-9a-f]{40}\`" <<< "$body"; then
+    return 0
+  elif [ -z "$2" ]; then
+    # A repository with a pin has files, so an empty list is a read that failed.
+    report "${1}'s files could not be listed, so whether it has ${watcher} is unknown"
+  else
     report "${1} pins ${organization} content and has no ${watcher}, so nothing asks Renovate to run when a pin waits. Add it, as docs/watch-pins/README.md shows"
   fi
 }

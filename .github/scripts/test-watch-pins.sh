@@ -33,6 +33,8 @@ file="$FIXTURES/$(sed 's|?.*||; s|/|__|g' <<< "$endpoint")"
 # The one write is an issue's body, read from stdin.
 if [ "$method" = PATCH ]; then
   echo "$endpoint" >> "$FIXTURES/writes"
+  # A frozen dashboard stays ticked, as when another run ticks it again at once.
+  if [ -f "$FIXTURES/frozen" ]; then cat > /dev/null; exit 0; fi
   jq -Rs '{body: .}' > "$file"
   exit 0
 fi
@@ -82,10 +84,12 @@ file() { # <path> <content>
   git -C "$work" add "$1"
 }
 
-pull() { # <author> <branch> <minutes ago> <merge state> [from a fork]
+pull() { # <author> <branch> <minutes ago> <merge state> [from a fork] [minutes since its last commit]
   jq --arg author "$1" --arg branch "$2" --arg created "$(iso "$3")" --arg state "$4" --argjson fork "${5:-false}" \
+    --arg pushed "$(iso "${6:-$3}")" \
     '. + [{url: ("https://github.com/o/r/pull/" + (length + 1 | tostring)), author: {login: $author},
-      headRefName: $branch, createdAt: $created, mergeStateStatus: $state, isCrossRepository: $fork}]' \
+      headRefName: $branch, createdAt: $created, mergeStateStatus: $state, isCrossRepository: $fork,
+      commits: [{committedDate: $pushed}]}]' \
     "$FIXTURES/pulls" > "$FIXTURES/pulls.tmp"
   mv "$FIXTURES/pulls.tmp" "$FIXTURES/pulls"
 }
@@ -156,24 +160,35 @@ market=$(publish tommystandards/market 500)
 github_source=$(publish tommystandards/source 500)
 tool=$(publish tjentic/tool 500)
 script=$(publish tommystandards/script 500)
+first=$(publish tommystandards/first 500)
+table=$(publish tommystandards/table 500)
 library=$(publish tommystandards/library 500)
 commented=$(publish tommystandards/commented 500)
-for repository in tommystandards/market tommystandards/source tjentic/tool tommystandards/script tommystandards/library tommystandards/commented; do
+for repository in tommystandards/market tommystandards/source tjentic/tool tommystandards/script tommystandards/library tommystandards/commented tommystandards/first tommystandards/table; do
   publish "$repository" 5 > /dev/null
 done
+file tests/fixtures/action.yml "    - uses: tommystandards/fixture@1111111111111111111111111111111111111111"
 file .claude-plugin/marketplace.json "$(jq -n --arg url "$market" --arg repo "$github_source" '{plugins: [
   {source: {source: "git-subdir", url: "https://github.com/tommystandards/market.git", sha: $url}},
   {source: {source: "github", repo: "tommystandards/source", sha: $repo}},
   {source: "./local"},
   {source: {source: "url", url: "https://github.com/other/plugin.git", sha: $url}}]}')"
 file action.yml "    - uses: tjentic/tool/.github/actions/x@$tool
+    - run: uv tool run --with git+https://github.com/tommystandards/first.git@$first --from git+https://github.com/tommystandards/script.git@$script x
     - run: uv tool run --from \"git+https://github.com/tommystandards/script.git@$script#subdirectory=x\" x
     - uses: tommystandards/commented@$commented # v1
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
-file pyproject.toml "library = { git = \"https://github.com/tommystandards/library.git\", rev = \"$library\" }"
+file pyproject.toml "[tool.uv.sources]
+library = { rev = \"$library\", git = \"https://github.com/tommystandards/library.git\" }
+
+[tool.uv.sources.table]
+git = \"https://github.com/tommystandards/table\"
+rev = \"$table\""
+run tjentic/project
+assert "each pin Renovate moves is read" "$(for target in tommystandards/market tommystandards/source tjentic/tool tommystandards/first tommystandards/script tommystandards/library tommystandards/table; do says "$target: pinned" || exit 1; done; echo $?)"
+assert "a commented pin, another owner's and one in a tests folder are left" "$(! says commented && ! says other/plugin && ! says fixture; echo $?)"
 run
-assert "each pin Renovate moves is read" "$(for target in tommystandards/market tommystandards/source tjentic/tool tommystandards/script tommystandards/library; do says "$target: pinned" || exit 1; done; echo $?)"
-assert "a commented pin and another owner's are left" "$(! says commented && ! says other/plugin; echo $?)"
+assert "a tommystandards repository's tjentic pin is left to its preset" "$(! says tjentic/tool; echo $?)"
 
 new_case own-pins
 pin=$(publish tommystandards/plugin-template 500)
@@ -194,9 +209,17 @@ new_case pin-pull-open
 pin=$(publish tommystandards/tool 500)
 publish tommystandards/tool 30 > /dev/null
 file .github/workflows/ci.yml "$(uses tommystandards/tool "$pin")"
-pull app/renovate renovate/tommystandards-publisher-pins 20 BLOCKED
+pull app/renovate renovate/tommystandards-publisher-pins 200 BLOCKED false 2
 run
-assert "an open pin pull request still checking is left to Renovate" "$(result false false; echo $?)"
+assert "a pin pull request just pushed is left to run its checks" "$(result false false; echo $?)"
+
+new_case pin-pull-failing
+pin=$(publish tommystandards/tool 500)
+publish tommystandards/tool 30 > /dev/null
+file .github/workflows/ci.yml "$(uses tommystandards/tool "$pin")"
+pull app/renovate renovate/tommystandards-publisher-pins 200 BLOCKED false 60
+run
+assert "a pin pull request held by its checks does not keep a new merge waiting" "$(result true false; echo $?)"
 
 new_case unmerged
 pull app/renovate renovate/digest-updates 180 CLEAN
@@ -249,6 +272,11 @@ tick
 writes=$(grep -c . "$FIXTURES/writes")
 ticked=$(box | grep -cF -- '- [x] <!-- manual job -->')
 assert "a box still ticked is ticked afresh" "$((status != 0 || writes != 2 || ticked != 1))"
+
+ask_case raced '- [x] <!-- manual job -->Run again'
+: > "$FIXTURES/frozen"
+tick
+assert "a box another run has just ticked counts as asked" "$status"
 
 ask_case no-box 'Nothing to tick'
 tick

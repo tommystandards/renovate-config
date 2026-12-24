@@ -69,11 +69,12 @@ its private repositories: every two hours is about 360 a month for each reposito
 
 | It finds, on a schedule or a manual run | It asks Renovate to run | The run fails |
 | --- | --- | --- |
-| A pin whose repository has merged since, with no pin pull request open | yes | after two hours |
+| A `tommystandards` pin, or in a `tjentic` repository a `tjentic` one, whose repository has merged since | yes, unless a pin pull request was pushed in the last ten minutes | after two hours |
 | A Renovate pull request that passes, or is behind or conflicted, ten minutes after opening | yes | when it passes and has been open two hours |
 | A pinned repository the run cannot read, such as a private one | yes, on every run | never: it only warns |
 
-After a passing update, a `workflow_run` run only asks. Asking ticks the box on the repository's Dependency Dashboard.
+It reads the pins in marketplace files, workflows, actions and uv's sources, outside the folders Renovate leaves alone,
+such as `tests/`. After a passing update, a `workflow_run` run only asks. Asking ticks the box on the repository's Dependency Dashboard.
 The watcher merges nothing and changes no pin. A failed scheduled run notifies whoever last changed the schedule.
 
 `stall-after-minutes` changes the two hours.

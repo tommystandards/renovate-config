@@ -25,10 +25,6 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Two runs ticking at once would each find the box already ticked by the other.
-    concurrency:
-      group: watch-pins
-      cancel-in-progress: false
     # One job, since each job costs a private repository at least a billed minute.
     permissions:
       contents: read # the pins

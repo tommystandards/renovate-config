@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Look, in a checkout of a repository, for what holds its pins:
-#   - a tommystandards or tjentic pin whose repository has merged something since;
+#   - a tommystandards pin, or in a tjentic repository a tjentic one, whose repository has merged something since;
 #   - a Renovate pull request that passes and is still open.
 # It writes ask=true to GITHUB_OUTPUT when a Renovate run would move something, and stalled=true when something has been
 # held longer than STALL_AFTER_MINUTES, naming each in an ::error annotation. It exits 0 either way, so that the caller
 # asks before it fails.
-# The pins it reads are the ones default.json has Renovate move, so keep the two together.
-# Needs git, gh and jq, GITHUB_REPOSITORY, and GH_TOKEN with read access to that repository's pull requests.
+# The pins it reads are the ones each organization's preset has Renovate move at any time, so keep them together.
+# Needs git, gh, jq, python3 3.11 or later, GITHUB_REPOSITORY, and GH_TOKEN with read access to that repository's pull requests.
 set -euo pipefail
 
 repository=${GITHUB_REPOSITORY:?}
 stall_after=$((${STALL_AFTER_MINUTES:-120} * 60))
-# A pull request that only just opened may still be about to get its checks.
+# A pull request this new, or this freshly pushed, may still be running its checks.
 settle_after=600
 export GIT_TERMINAL_PROMPT=0
 now=$(date +%s)
@@ -26,9 +26,25 @@ stall() { # <message>
   stalled=true
 }
 
-owners='(tommystandards|tjentic)'
+# The tjentic preset moves tjentic pins as tommystandards pins. The tommystandards preset does not.
+owners='(tommystandards)'
+[[ $repository != tjentic/* ]] || owners='(tommystandards|tjentic)'
 name='[A-Za-z0-9_.-]+'
 sha='[0-9a-f]{40}'
+
+# "address sha" for each of a pyproject.toml's uv sources that is a git commit.
+uv_sources() { # <path>
+  python3 -I - "$1" << 'PYTHON'
+import sys, tomllib
+
+with open(sys.argv[1], "rb") as file:
+    sources = tomllib.load(file).get("tool", {}).get("uv", {}).get("sources", {})
+for source in sources.values():
+    for one in source if isinstance(source, list) else [source]:
+        if "git" in one and "rev" in one:
+            print(one["git"], one["rev"])
+PYTHON
+}
 
 # "owner/repository sha" for each pin in one file.
 pins_in() { # <path>
@@ -41,17 +57,21 @@ pins_in() { # <path>
       # A `uses:` pin with a comment is left to Renovate's github-actions manager, which skips these repositories'
       # pins because they have no version.
       sed -nE "s#.*uses:[[:space:]]*[\"']?$owners/($name)(/[^@[:space:]\"']+)?@($sha)[\"']?[[:space:]]*\$#\1/\2 \4#p" "$1"
-      sed -nE "s#.*git\+https://github\.com/$owners/($name)@($sha).*#\1/\2 \3#p" "$1"
+      { grep -oE "git\+https://github\.com/$owners/$name@$sha" "$1" || true; } \
+        | sed -E 's#^git\+https://github\.com/##; s#@# #'
       ;;
     */pyproject.toml)
-      sed -nE "s#.*git[[:space:]]*=[[:space:]]*\"https://github\.com/$owners/($name)\".*rev[[:space:]]*=[[:space:]]*\"($sha)\".*#\1/\2 \3#p" "$1"
+      # uv's sources, in any of TOML's forms. Renovate moves no other git dependency there.
+      uv_sources "$1" | sed -nE "s#^https://github\.com/$owners/($name) ($sha)\$#\1/\2 \3#p"
       ;;
   esac
 }
 
 pins() {
   local path
-  git ls-files | while IFS= read -r path; do
+  # Renovate's recommended preset leaves these folders alone, so a pin there never moves.
+  git ls-files | { grep -vE '(^|/)(node_modules|bower_components|vendor|examples|__tests__|tests?|__fixtures__)/' || true; } \
+    | while IFS= read -r path; do
     [ ! -f "$path" ] || pins_in "$path"
   done | sed -E 's#\.git # #' | sort -u
 }
@@ -89,11 +109,11 @@ check_pin() { # <owner/repository> <pinned commit>
 
 renovate_pulls() {
   gh pr list --repo "$repository" --state open --limit 100 \
-    --json url,author,headRefName,isCrossRepository,createdAt,mergeStateStatus \
+    --json url,author,headRefName,isCrossRepository,createdAt,mergeStateStatus,commits \
     | jq -c '[.[] | select(.author.login == "app/renovate" and (.isCrossRepository | not))]'
 }
 
-pin_pull_open=false
+pin_pull_checking=false
 check_pulls() {
   local pulls url state created
   pulls=$(renovate_pulls)
@@ -102,8 +122,10 @@ check_pulls() {
     sleep "${UNKNOWN_RETRY_SECONDS:-10}"
     pulls=$(renovate_pulls)
   fi
-  if jq -e 'any(.headRefName | test("^renovate/.*-publisher-pins$"))' <<< "$pulls" > /dev/null; then
-    pin_pull_open=true
+  if jq -e --argjson since "$((now - settle_after))" 'any(.[];
+    (.headRefName | test("^renovate/.*-publisher-pins$"))
+    and (.commits | last | .committedDate | fromdateiso8601) > $since)' <<< "$pulls" > /dev/null; then
+    pin_pull_checking=true
   fi
   while IFS=$'\t' read -r url state created; do
     [ -n "$url" ] || continue
@@ -126,8 +148,9 @@ while read -r target pin <&3; do
 done 3<<< "$found"
 check_pulls
 
-# An open pin pull request merges by itself once it passes, and check_pulls asks for the run it needs.
-if [ "$behind" = true ] && [ "$pin_pull_open" = false ]; then
+# A pin pull request just pushed is left to run its checks. One that has had time to, and is still open, gets the run
+# that brings it the newest commits, which may be what its checks were failing for.
+if [ "$behind" = true ] && [ "$pin_pull_checking" = false ]; then
   ask=true
 fi
 printf 'ask=%s\nstalled=%s\n' "$ask" "$stalled" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
