@@ -1,0 +1,59 @@
+name: Run Renovate
+
+on:
+  schedule:
+    # Off the hour, when GitHub delays and drops the most scheduled runs.
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    name: Update ${{ matrix.organization }}
+    runs-on: ubuntu-latest
+    # The app token lasts an hour.
+    timeout-minutes: 55
+    permissions: {}
+    environment:
+      name: renovate
+      deployment: false
+    strategy:
+      fail-fast: false
+      matrix:
+        organization: [tommystandards, tjentic]
+    steps:
+      - name: Get a one-hour token for the organization
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_PRIVATE_KEY }}
+          owner: ${{ matrix.organization }}
+          permission-checks: read
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-vulnerability-alerts: read
+          permission-workflows: write
+      - name: Run Renovate on every repository
+        uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
+        with:
+          renovate-image: ghcr.io/renovatebot/renovate:45.44.5@sha256:cd8c4b60e1fd612ad9d571919d31b55c8c628c1535fb3bd3801a8a105cf25d51
+          token: ${{ steps.token.outputs.token }}
+        env:
+          # This log is public and the run covers private repositories, whose problems go to their own dashboards.
+          LOG_LEVEL: fatal
+          RENOVATE_AUTODISCOVER: "true"
+          RENOVATE_EXIT_CODE_FOR_ERRORS: "true"
+          RENOVATE_INHERIT_CONFIG: "true"
+          RENOVATE_INHERIT_CONFIG_STRICT: "true"
+          # Take over the pull requests and dashboards the hosted app opened.
+          RENOVATE_IGNORE_PR_AUTHOR: "true"
+          RENOVATE_GIT_IGNORED_AUTHORS: 29139614+renovate[bot]@users.noreply.github.com
