@@ -94,18 +94,19 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
-      "description": "Every tommystandards pin, of a plugin, action, reusable workflow or tool, and every tjentic plugin pin, which a marketplace lists beside them, moves together whenever its repository's head changes",
+      "description": "Every tommystandards pin, of a plugin, action, reusable workflow or tool, and every pin of a tjentic plugin, which a marketplace lists beside them, or action moves together whenever its repository's head changes",
       "matchDatasources": ["git-refs"],
       "matchPackageNames": ["https://github.com/tjentic/**", "https://github.com/tommystandards/**"],
       "groupName": "tommystandards publisher pins",
       "schedule": ["at any time"]
     },
     {
-      "description": "A pin of TJ itself moves only at night: TJ changes many times a day, and each move of the one in plugin-template moves every publisher's pins after it",
+      "description": "A pin of one of TJ's own actions moves only at night: TJ changes many times a day, and each move of the one in plugin-template moves every publisher's pins after it. Only the manager of tjentic actions gives a pin this name",
       "matchDatasources": ["git-refs"],
-      "matchPackageNames": ["https://github.com/tjentic/tjentic.git"],
+      "matchDepNames": ["tjentic/tjentic"],
       "groupName": "TJ pins",
-      "schedule": ["* 0-5 * * *"]
+      "schedule": ["* 0-5 * * *"],
+      "updateNotScheduled": false
     },
     {
       "description": "plugin-template pins itself: each move would change its head and call for another, so its own pins stay put",
