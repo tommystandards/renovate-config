@@ -51,6 +51,18 @@
       "versioningTemplate": "git"
     },
     {
+      "description": "tjentic actions pinned by a bare sha, which publish no tags either",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/)action\\.ya?ml$/"],
+      "matchStrings": [
+        "uses:\\s*[\"']?tjentic/(?<repository>[A-Za-z0-9_.-]+)(?:/[^@\\s\"']+)?@(?<currentDigest>[0-9a-f]{40})[\"']?[ \\t]*(?:\\r?\\n|$)"
+      ],
+      "depNameTemplate": "tjentic/{{{repository}}}",
+      "packageNameTemplate": "https://github.com/tjentic/{{{repository}}}.git",
+      "datasourceTemplate": "git-refs",
+      "versioningTemplate": "git"
+    },
+    {
       "description": "tommystandards tools that a workflow or action runs from a git+https URL pinned by sha, such as uv tool run --from",
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/)action\\.ya?ml$/"],
@@ -87,6 +99,13 @@
       "matchPackageNames": ["https://github.com/tjentic/**", "https://github.com/tommystandards/**"],
       "groupName": "tommystandards publisher pins",
       "schedule": ["at any time"]
+    },
+    {
+      "description": "A pin of TJ itself moves only at night: TJ changes many times a day, and each move of the one in plugin-template moves every publisher's pins after it",
+      "matchDatasources": ["git-refs"],
+      "matchPackageNames": ["https://github.com/tjentic/tjentic.git"],
+      "groupName": "TJ pins",
+      "schedule": ["* 0-5 * * *"]
     },
     {
       "description": "plugin-template pins itself: each move would change its head and call for another, so its own pins stay put",
